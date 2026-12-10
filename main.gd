@@ -50,6 +50,31 @@ var torch: SpotLight3D
 var sun: DirectionalLight3D
 var environment: Environment
 var started = false
+var pickup: CharacterBody3D
+var drive_camera: Camera3D
+var pickup_mesh: Node3D
+var pickup_wheels = []
+var drive_mode = false
+var cockpit = false
+var drive_speed = 0.0
+var steering = 0.0
+var fuel = 60.0
+var vehicle_condition = 100.0
+var pickup_saved = Vector3(-19,0.05,22)
+var pickup_yaw = 0.0
+var odometer = 0.0
+var engine_audio: AudioStreamPlayer
+var engine_playback: AudioStreamGeneratorPlayback
+var engine_phase = 0.0
+var vehicle_hud: Label
+var cargo_models = []
+var job_day = -1
+var town_materials = {}
+const TOWN_HALF = 180.0
+const DEPOT_POS = Vector3(-19,0,22)
+const FUEL_POS = Vector3(95,0,70)
+const DELIVERY_POS = Vector3(98,0,-64)
+const GARAGE_POS = Vector3(-94,0,62)
 var carried_item = {}
 var held_node: Node3D
 var shop_stock = []
@@ -97,6 +122,7 @@ func _ready():
 	make_materials()
 	build_world()
 	build_player()
+	build_driving()
 	build_ui()
 	refresh_held()
 	refresh_shop()
@@ -227,7 +253,7 @@ func build_world():
 	sun.light_energy = 1.65
 	sun.shadow_enabled = true
 	add_child(sun)
-	box(world,Vector3(0,-0.25,0),Vector3(112,0.5,94),materials.ground)
+	box(world,Vector3(0,-0.25,0),Vector3(364,0.5,364),materials.ground)
 	box(world,Vector3(0,0.005,10),Vector3(90,0.03,8),materials.asphalt,false)
 	for n in range(-9,10):
 		box(world,Vector3(n*4.4,0.03,10),Vector3(2.4,0.03,0.11),materials.white,false)
@@ -277,14 +303,20 @@ func build_world():
 			box(world,Vector3(-23.7+n*4.6,2.05,19),Vector3(4.6,0.12,0.12),materials.frame)
 	for n in range(8):
 		box(world,Vector3(-26,1.2,-13+n*4.6),Vector3(0.16,2.4,0.16),materials.frame)
-	box(world,Vector3(0,1.2,45),Vector3(110,2.4,0.2),materials.frame)
-	box(world,Vector3(54,1.2,0),Vector3(0.2,2.4,90),materials.frame)
-	box(world,Vector3(-54,1.2,0),Vector3(0.2,2.4,90),materials.frame)
-	box(world,Vector3(0,1.2,-45),Vector3(110,2.4,0.2),materials.frame)
+	for x in [-40.0,40.0]:
+		box(world,Vector3(x,1.1,45),Vector3(26,2.2,0.22),materials.frame)
+	for z in [-32.0,25.0]:
+		box(world,Vector3(-54,1.1,z),Vector3(0.22,2.2,26),materials.frame)
+		box(world,Vector3(54,1.1,z),Vector3(0.22,2.2,26),materials.frame)
+	box(world,Vector3(0,1.1,-45),Vector3(110,2.2,0.22),materials.frame)
+	for side in [-1,1]:
+		box(world,Vector3(side*180,1.1,0),Vector3(0.4,2.2,360),materials.frame)
+		box(world,Vector3(0,1.1,side*180),Vector3(360,2.2,0.4),materials.frame)
 	sign3d(world,"STORAGE EMPIRE",Vector3(0,5.0,-0.75),0.65)
 	sign3d(world,"İHALE SAHASI  /  A BLOK",Vector3(0,4.5,-0.75),0.24)
 	expand_world()
 	detail_world()
+	build_town()
 	refresh_props()
 	update_lighting()
 
@@ -384,6 +416,10 @@ func input_vector():
 func _physics_process(delta):
 	if not started:
 		return
+	if drive_mode:
+		var input = input_vector() if overlay=="" else Vector2.ZERO
+		drive_tick(delta,input,Input.is_physical_key_pressed(KEY_SPACE) and overlay=="")
+		return
 	var moving = overlay == ""
 	var v = input_vector() if moving else Vector2.ZERO
 	if v.length() > 1:
@@ -422,6 +458,8 @@ func _process(delta):
 
 func _unhandled_input(event):
 	if event is InputEventMouseMotion and started and overlay == "":
+		if drive_mode:
+			return
 		player.rotate_y(-event.relative.x*mouse_speed)
 		pitch = clamp(pitch-event.relative.y*mouse_speed,-1.35,1.35)
 		camera.rotation.x = pitch
@@ -452,6 +490,9 @@ func _unhandled_input(event):
 				KEY_G: show_map()
 				KEY_R: drop_to_load()
 				KEY_Q: show_shop()
+				KEY_V: toggle_drive()
+				KEY_C: switch_drive_camera()
+				KEY_T: recover_pickup()
 
 func find_target():
 	target = null
@@ -475,6 +516,9 @@ func find_target():
 		prompt.text += "   •   ELİNDE: "+str(carried_item.name)
 
 func interact():
+	if drive_mode:
+		exit_pickup()
+		return
 	if not is_instance_valid(target):
 		return
 	match target.get_meta("kind"):
@@ -489,6 +533,14 @@ func interact():
 			else:
 				show_cargo()
 		"shop": show_shop()
+		"pickup":
+			if not carried_item.is_empty():
+				drop_to_load()
+			else:
+				enter_pickup()
+		"fuel": show_fuel()
+		"delivery": show_delivery()
+		"garage": show_garage()
 
 func unit_x(n):
 	return (float(n)-2.5)*8.0
@@ -540,9 +592,12 @@ func sale_value(item):
 	return int(value_of(item)*market*float(demand.get(category(item),1.0))*(1.0+dealer*0.06)*(1.0 if item.get("appraised",false) else 0.86))
 
 func save_game():
+	if is_instance_valid(pickup):
+		pickup_saved = pickup.position
+		pickup_yaw = pickup.rotation.y
 	var f = FileAccess.open(SAVE,FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"held":carried_item,"shop_stock":shop_stock,"shop_level":shop_level,"sound":sound_enabled}))
+		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"truck_pos":[pickup_saved.x,pickup_saved.y,pickup_saved.z],"truck_yaw":pickup_yaw,"fuel":fuel,"vehicle_condition":vehicle_condition,"odometer":odometer,"job_day":job_day,"held":carried_item,"shop_stock":shop_stock,"shop_level":shop_level,"sound":sound_enabled}))
 
 func load_game():
 	if not FileAccess.file_exists(SAVE):
@@ -568,6 +623,14 @@ func load_game():
 		repair_skill = int(d.get("repair_skill",0))
 		dealer = int(d.get("dealer",0))
 		cargo = d.get("cargo",[])
+		var p = d.get("truck_pos",[-19,0.05,22])
+		if p is Array and p.size()==3:
+			pickup_saved = Vector3(clamp(float(p[0]),-175,175),0.05,clamp(float(p[2]),-175,175))
+		pickup_yaw = float(d.get("truck_yaw",0))
+		fuel = clamp(float(d.get("fuel",60)),0,60)
+		vehicle_condition = clamp(float(d.get("vehicle_condition",100)),0,100)
+		odometer = float(d.get("odometer",0))
+		job_day = int(d.get("job_day",-1))
 		carried_item = d.get("held",{})
 		shop_stock = d.get("shop_stock",[])
 		shop_level = int(d.get("shop_level",0))
@@ -690,6 +753,19 @@ func build_ui():
 	mini_map.compact = true
 	mini_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mini_map.hide()
+	vehicle_hud = Label.new()
+	root.add_child(vehicle_hud)
+	vehicle_hud.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	vehicle_hud.offset_left = -350
+	vehicle_hud.offset_right = 350
+	vehicle_hud.offset_top = -174
+	vehicle_hud.offset_bottom = -100
+	vehicle_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vehicle_hud.add_theme_font_size_override("font_size",29)
+	vehicle_hud.add_theme_constant_override("outline_size",9)
+	vehicle_hud.add_theme_color_override("font_color",Color(0.97,0.84,0.60))
+	vehicle_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vehicle_hud.hide()
 	var scroll = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
@@ -700,6 +776,9 @@ func build_ui():
 	refresh_hud()
 
 func refresh_hud():
+	if is_instance_valid(vehicle_hud):
+		vehicle_hud.visible = drive_mode and overlay==""
+		vehicle_hud.text = "%03d km/sa    •    %s    •    %.1f L\nHasar: %d%%    Yük: %d/12    •    %.1f km" % [int(abs(drive_speed)*3.6),"R" if drive_speed<0 else "D",fuel,int(100-vehicle_condition),cargo.size(),odometer/1000.0]
 	if hud:
 		hud.text = "GÜN %02d   /   %02d:%02d\n%s    •    İtibar %d" % [day,int(day_time),int(fmod(day_time,1.0)*60),cash_text(cash),reputation]
 	if objective_label:
@@ -708,6 +787,8 @@ func refresh_hud():
 		mini_map.queue_redraw()
 
 func panel_start(id, title, subtitle):
+	if is_instance_valid(vehicle_hud):
+		vehicle_hud.hide()
 	overlay = id
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	panel.visible = true
@@ -734,9 +815,12 @@ func close_panel():
 	menu_backdrop.hide()
 	objective_label.show()
 	mini_map.show()
-	camera.current = true
+	if drive_mode:
+		drive_camera.current = true
+	else:
+		camera.current = true
 	hud.show()
-	crosshair.show()
+	crosshair.visible = not drive_mode
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func show_menu():
@@ -750,7 +834,7 @@ func show_menu():
 	button(content,"Grafik ve ses ayarları",show_settings)
 	button(content,"Oynanış rehberi",show_help)
 	button(content,"Oyundan çık",func(): get_tree().quit())
-	label(content,"EARLY ACCESS  /  v0.3  •  TRADE & PROPERTY",12)
+	label(content,"EARLY ACCESS  /  v0.4A  •  OPEN ROADS",12)
 
 func show_help():
 	panel_start("help","Saha rehberi","Depo satın al, kutuları aç, yükleme alanına teslim et ve değerinde sat.")
@@ -1132,11 +1216,11 @@ func expand_world():
 		box(world,Vector3(i*4.1,0.04,29),Vector3(0.12,0.04,5.6),materials.white,false)
 	service_building(-37,6,11,9,"TAMİR ATÖLYESİ","workshop")
 	service_building(37,20,13,10,"YÖNETİM OFİSİ","office")
-	var loading = box(world,Vector3(-19,0.18,22),Vector3(8,0.36,7),materials.ground)
+	var loading = box(world,Vector3(-19,0.04,22),Vector3(8,0.08,7),materials.ground,false)
 	loading.set_meta("kind","cargo")
 	loading.set_meta("label","YÜKLEME ALANI")
 	sign3d(world,"NAKLİYE / B BLOK",Vector3(-19,2.7,20),0.41)
-	make_vehicle(Vector3(-19,0.4,22),materials.blue,true)
+	make_pickup()
 	make_vehicle(Vector3(-8,0.02,32),materials.red)
 	make_vehicle(Vector3(0,0.02,32),materials.white)
 	make_vehicle(Vector3(8,0.02,32),materials.metal)
@@ -1162,7 +1246,7 @@ func expand_world():
 	make_visitor(Vector3(-32,0,15),Color(0.40,0.25,0.30),5.0)
 
 func show_map():
-	panel_start("map","SANAYİ BÖLGESİ","Tesis haritası  /  renkler depo durumunu gösterir")
+	panel_start("map","EMPIRE KASABASI","360 × 360 m bölge  /  mavi: pickup  /  altın: sen")
 	var map = DistrictMap.new()
 	map.custom_minimum_size = Vector2(720,450)
 	map.game = self
@@ -1175,12 +1259,15 @@ func show_cargo():
 	label(content,"%d eşya araçta • %d eşya elinde" % [cargo.size(),0 if carried_item.is_empty() else 1],27,Color(0.94,0.78,0.46))
 	for item in cargo:
 		label(content,item.name+"  •  "+category(item),16)
-	button(content,"Yükü teslim et  •  "+cash_text(40*cargo.size()),deliver_cargo,cargo.is_empty() or cash<40*cargo.size())
+	button(content,"Yükü teslim et  •  "+cash_text(40*cargo.size()),deliver_cargo,cargo.is_empty() or cash<40*cargo.size() or not near_unload())
 	if not carried_item.is_empty():
 		button(content,"Elindeki eşyayı araca yükle",func(): drop_to_load(); show_cargo())
 	button(content,"Geri dön",close_panel)
 
 func deliver_cargo():
+	if not near_unload():
+		toast("Teslimat için aracı nakliye alanına veya çarşıya getir.")
+		return
 	var cost = 40*cargo.size()
 	if cargo.is_empty() or cash<cost:
 		return
@@ -1188,6 +1275,7 @@ func deliver_cargo():
 	expenses += cost
 	inventory.append_array(cargo)
 	cargo.clear()
+	refresh_cargo_models()
 	save_game()
 	play_chime(540.0)
 	show_cargo()
@@ -1266,6 +1354,9 @@ func buy_upgrade(k,cost):
 	toast("İşletme geliştirildi.")
 
 func advance_day():
+	if drive_mode:
+		toast("Yeni güne geçmeden önce araçtan in.")
+		return
 	if not carried_item.is_empty():
 		toast("Yeni günden önce elindeki eşyayı yükle.")
 		return
@@ -1286,9 +1377,9 @@ func advance_day():
 
 func objective_text():
 	if not carried_item.is_empty():
-		return "Eşyayı nakliye aracına yükle (-19,22)"
+		return "Eşyayı pickup kasasına yükle [R]"
 	if cargo.size()>0:
-		return "Nakliye alanında yükünü teslim et"
+		return "Yükü nakliye alanına veya çarşıya teslim et"
 	if inventory.size()>0:
 		return "Pazarda sat veya dükkânda sergile"
 	return "Bir depo ihalesi kazan [TAB]"
@@ -1311,16 +1402,20 @@ func refresh_held():
 func drop_to_load():
 	if carried_item.is_empty():
 		return
-	if player.global_position.distance_to(Vector3(-19,0.4,22))>6.5:
+	if player.global_position.distance_to(pickup.global_position)>6.5:
 		toast("Nakliye aracına yaklaş. Harita [G]")
+		return
+	if cargo.size()>=12:
+		toast("Kasa dolu. Önce yükünü teslim et.")
 		return
 	cargo.append(carried_item.duplicate(true))
 	carried_item.clear()
+	refresh_cargo_models()
 	refresh_held()
 	save_game()
 	refresh_hud()
 	play_chime(490.0)
-	toast("Eşya araca yüklendi. E ile teslim işlemleri.")
+	toast("Eşya araca yüklendi. V ile araca bin; yükü depoda ya da çarşıda teslim et.")
 
 func detail_world():
 	service_building(35,-17,12,9,"EMPIRE MAĞAZA","shop")
@@ -1447,7 +1542,7 @@ class DistrictMap extends Control:
 	var compact = false
 	func point(x,z):
 		var margin = 10.0 if compact else 36.0
-		return Vector2(margin+(float(x)+54)/108.0*(size.x-margin*2),margin+(float(z)+45)/90.0*(size.y-margin*2))
+		return Vector2(margin+(float(x)+180)/360.0*(size.x-margin*2),margin+(float(z)+180)/360.0*(size.y-margin*2))
 	func area(x,z,w,d,col):
 		var p = point(x-w/2,z-d/2)
 		var q = point(x+w/2,z+d/2)
@@ -1460,7 +1555,13 @@ class DistrictMap extends Control:
 			draw_string(ThemeDB.fallback_font,p+Vector2(9,-8),t,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color(0.94,0.92,0.84))
 	func _draw():
 		draw_rect(Rect2(Vector2.ZERO,size),Color(0.065,0.09,0.10))
-		area(0,0,108,90,Color(0.16,0.20,0.19))
+		area(0,0,360,360,Color(0.16,0.20,0.19))
+		area(0,70,344,13,Color(0.27,0.29,0.30))
+		area(0,-64,344,13,Color(0.27,0.29,0.30))
+		area(70,0,13,344,Color(0.27,0.29,0.30))
+		area(-70,0,13,344,Color(0.27,0.29,0.30))
+		area(0,48,12,46,Color(0.27,0.29,0.30))
+		area(0,0,108,90,Color(0.19,0.23,0.22))
 		area(0,10,90,8,Color(0.25,0.29,0.30))
 		area(0,25,92,23,Color(0.25,0.29,0.30))
 		for n in range(6):
@@ -1479,7 +1580,14 @@ class DistrictMap extends Control:
 		mark(35,-17,"MAĞAZA",Color.WHEAT)
 		mark(37,20,"OFİS",Color.WHEAT)
 		mark(-19,22,"NAKLİYE",Color.WHEAT)
-		var p = point(game.player.position.x,game.player.position.z)
+		mark(95,70,"AKARYAKIT",Color(0.5,0.8,0.9))
+		mark(98,-64,"ÇARŞI / TESLİMAT",Color(0.9,0.6,0.3))
+		mark(-94,62,"SERVİS",Color(0.5,0.8,0.9))
+		if is_instance_valid(game.pickup):
+			var truck_pos = game.pickup.position
+			mark(truck_pos.x,truck_pos.z,"PICKUP",Color(0.34,0.68,1.0))
+		var pos = game.pickup.position if game.drive_mode else game.player.position
+		var p = point(pos.x,pos.z)
 		draw_circle(p,10,Color(0.96,0.74,0.33,0.22))
 		draw_circle(p,5,Color(1,0.83,0.40))
 		draw_arc(p,10,0,TAU,24,Color.WHITE,1.0)
@@ -1521,3 +1629,347 @@ func add_item_preview(item):
 	if not imported(turn,alias,Vector3.ZERO,0.8):
 		if not imported(turn,"wooden_crate_02",Vector3.ZERO,0.8):
 			box(turn,Vector3(0,0.32,0),Vector3(0.8,0.64,0.7),materials.box,false)
+
+func make_pickup():
+	pickup = CharacterBody3D.new()
+	world.add_child(pickup)
+	pickup.position = pickup_saved
+	pickup.rotation.y = pickup_yaw
+	pickup.set_meta("kind","pickup")
+	pickup.set_meta("label","PICKUP / V: BİN  •  R: YÜKLE")
+	var collision = CollisionShape3D.new()
+	var shape = BoxShape3D.new()
+	shape.size = Vector3(1.95,1.55,5.1)
+	collision.shape = shape
+	collision.position.y = 0.84
+	pickup.add_child(collision)
+	pickup_mesh = Node3D.new()
+	pickup.add_child(pickup_mesh)
+	# Layered body, cargo bed, bumpers, glass, wheel arches and lamps.
+	var paint = materials.blue
+	box(pickup_mesh,Vector3(0,0.65,0),Vector3(1.92,0.66,5.05),paint,false)
+	box(pickup_mesh,Vector3(0,1.0,-1.78),Vector3(1.82,0.22,1.25),paint,false)
+	box(pickup_mesh,Vector3(0,1.26,-0.65),Vector3(1.75,0.75,1.95),paint,false)
+	box(pickup_mesh,Vector3(0,1.65,-0.65),Vector3(1.8,0.10,1.85),paint,false)
+	var windshield = box(pickup_mesh,Vector3(0,1.36,-1.61),Vector3(1.57,0.59,0.045),materials.glass,false)
+	windshield.rotation_degrees.x = -15
+	box(pickup_mesh,Vector3(0,1.40,0.36),Vector3(1.49,0.51,0.045),materials.glass,false)
+	box(pickup_mesh,Vector3(0,0.98,1.43),Vector3(1.78,0.12,1.96),materials.frame,false)
+	for side in [-1,1]:
+		box(pickup_mesh,Vector3(side*0.90,1.35,-0.65),Vector3(0.04,0.55,1.7),materials.glass,false)
+		box(pickup_mesh,Vector3(side*0.91,1.10,1.45),Vector3(0.14,0.53,2.04),paint,false)
+		box(pickup_mesh,Vector3(side*1.05,1.20,-1.25),Vector3(0.23,0.18,0.25),materials.frame,false)
+		box(pickup_mesh,Vector3(side*0.91,0.73,-2.52),Vector3(0.37,0.20,0.06),materials.white,false)
+		box(pickup_mesh,Vector3(side*0.91,0.80,2.53),Vector3(0.19,0.25,0.05),materials.red,false)
+		for z in [-1.6,1.63]:
+			var pivot = Node3D.new()
+			pickup_mesh.add_child(pivot)
+			pivot.position = Vector3(side*1.0,0.36,z)
+			cylinder(pivot,Vector3.ZERO,0.39,0.33,materials.rubber,Vector3(0,0,90))
+			cylinder(pivot,Vector3(side*0.19,0,0),0.23,0.045,materials.metal,Vector3(0,0,90))
+			pickup_wheels.append({"node":pivot,"front":z<0})
+	box(pickup_mesh,Vector3(0,0.76,2.53),Vector3(1.87,0.39,0.13),paint,false)
+	box(pickup_mesh,Vector3(0,0.47,-2.58),Vector3(1.98,0.22,0.23),materials.frame,false)
+	box(pickup_mesh,Vector3(0,0.47,2.60),Vector3(1.98,0.22,0.23),materials.frame,false)
+	box(pickup_mesh,Vector3(0,0.76,-2.55),Vector3(1.05,0.24,0.04),materials.metal,false)
+	sign3d(pickup_mesh,"EMPIRE",Vector3(0,0.84,2.62),0.18)
+	refresh_cargo_models()
+
+func build_driving():
+	drive_camera = Camera3D.new()
+	add_child(drive_camera)
+	drive_camera.fov = 72
+	drive_camera.near = 0.08
+	engine_audio = AudioStreamPlayer.new()
+	add_child(engine_audio)
+	var stream = AudioStreamGenerator.new()
+	stream.mix_rate = 16000
+	stream.buffer_length = 0.12
+	engine_audio.stream = stream
+	engine_audio.volume_db = -18
+
+func toggle_drive():
+	if drive_mode:
+		exit_pickup()
+	else:
+		enter_pickup()
+
+func enter_pickup():
+	if not is_instance_valid(pickup) or player.position.distance_to(pickup.position)>4.8:
+		toast("Pickup'a yaklaş ve [V] bas.")
+		return
+	if not carried_item.is_empty():
+		toast("Önce elindeki eşyayı kasaya yükle [R].")
+		return
+	drive_mode = true
+	player.velocity = Vector3.ZERO
+	player.position = pickup.position+Vector3(0,-5,0)
+	player.collision_layer = 0
+	player.collision_mask = 0
+	drive_camera.current = true
+	crosshair.hide()
+	if sound_enabled:
+		engine_audio.play()
+		engine_playback = engine_audio.get_stream_playback()
+	update_drive_camera(1.0)
+	toast("W/S gaz ve geri • A/D direksiyon • SPACE fren • C kamera • V in")
+	refresh_hud()
+
+func exit_pickup():
+	if not drive_mode:
+		return
+	if abs(drive_speed)>1.3:
+		toast("Önce aracı durdur.")
+		return
+	drive_mode = false
+	drive_speed = 0
+	engine_audio.stop()
+	player.position = pickup.position+pickup.global_transform.basis.x*2.0+Vector3(0,0.1,0)
+	player.rotation.y = pickup.rotation.y
+	player.collision_layer = 1
+	player.collision_mask = 1
+	player.velocity = Vector3.ZERO
+	camera.current = true
+	crosshair.show()
+	save_game()
+	refresh_hud()
+
+func switch_drive_camera():
+	if drive_mode:
+		cockpit = not cockpit
+		update_drive_camera(1.0)
+
+func update_drive_camera(delta):
+	var b = pickup.global_transform.basis
+	if cockpit:
+		drive_camera.global_position = pickup.position+b*Vector3(0,1.91,-0.78)
+		drive_camera.global_rotation = Vector3(0,pickup.rotation.y,0)
+	else:
+		var desired = pickup.position+b*Vector3(0,3.5,7.4)
+		drive_camera.global_position = drive_camera.global_position.lerp(desired,clamp(delta*8.0,0.0,1.0))
+		drive_camera.look_at(pickup.position+Vector3(0,0.9,0)-b.z*1.1)
+
+func drive_tick(delta,input: Vector2,brake: bool):
+	var throttle = -input.y
+	var max_speed = 21.0*(0.6+0.4*vehicle_condition/100.0)
+	var acceleration = 6.5
+	if fuel<=0:
+		throttle = 0
+	if brake:
+		drive_speed = move_toward(drive_speed,0,16.0*delta)
+	elif abs(throttle)>0.01:
+		var desired = max_speed if throttle>0 else -7.0
+		drive_speed = move_toward(drive_speed,desired,acceleration*delta)
+	else:
+		drive_speed = move_toward(drive_speed,0,2.3*delta)
+	steering = lerp(steering,input.x,clamp(delta*7.0,0.0,1.0))
+	if abs(drive_speed)>0.25:
+		pickup.rotation.y -= steering*clamp(abs(drive_speed)/3.5,0.0,1.0)*sign(drive_speed)*1.25*delta/(1.0+abs(drive_speed)*0.045)
+	var prev = pickup.position
+	var forward = -pickup.global_transform.basis.z
+	pickup.velocity = forward*drive_speed+Vector3(0,-2.2,0)
+	pickup.move_and_slide()
+	var horizontal = Vector2(pickup.position.x-prev.x,pickup.position.z-prev.z).length()
+	odometer += horizontal
+	if abs(throttle)>0.01 and fuel>0:
+		fuel = max(0.0,fuel-horizontal*0.0035-delta*0.001)
+	for j in range(pickup.get_slide_collision_count()):
+		var col = pickup.get_slide_collision(j)
+		if abs(col.get_normal().y)<0.45 and abs(drive_speed)>2.0:
+			vehicle_condition = max(0,vehicle_condition-abs(drive_speed)*0.35)
+			drive_speed *= 0.25
+			break
+	for w in pickup_wheels:
+		w.node.rotation.y = -steering*0.42 if w.front else 0.0
+		w.node.rotation.x += drive_speed*delta/0.39
+	update_drive_camera(delta)
+	if overlay=="":
+		prompt.text = "[V] İn  •  [C] Kamera  •  [SPACE] Fren  •  [G] Harita"
+		if pickup.position.distance_to(FUEL_POS)<10:
+			prompt.text += "   |   Akaryakıt: dur ve in"
+		if pickup.position.distance_to(DELIVERY_POS)<12:
+			prompt.text += "   |   Çarşı teslimatı: dur ve in"
+		if fuel<=0:
+			prompt.text += "   |   Yakıt bitti: [T] çekici"
+	update_engine()
+	refresh_hud()
+
+func update_engine():
+	if not sound_enabled or not is_instance_valid(engine_audio):
+		return
+	if not engine_audio.playing:
+		engine_audio.play()
+		engine_playback = engine_audio.get_stream_playback()
+	if not engine_playback:
+		return
+	var frames = engine_playback.get_frames_available()
+	var hz = 28.0+abs(drive_speed)*4.5
+	for i in range(min(frames,1800)):
+		engine_phase = fmod(engine_phase+TAU*hz/16000.0,TAU)
+		var v = sin(engine_phase)*0.12+sin(engine_phase*2.0)*0.065+sin(engine_phase*3.0)*0.024
+		engine_playback.push_frame(Vector2(v,v))
+
+func recover_pickup():
+	if abs(drive_speed)>1.0:
+		toast("Önce dur.")
+		return
+	if cash<350 and fuel>0:
+		toast("Çekici ücreti 350 TL.")
+		return
+	var cost = min(cash,350)
+	cash -= cost
+	expenses += cost
+	pickup.position = DEPOT_POS+Vector3(0,0.05,0)
+	pickup.rotation.y = 0
+	drive_speed = 0
+	fuel = max(fuel,5.0)
+	if not drive_mode:
+		player.position = pickup.position+Vector3(2.5,0.1,0)
+	save_game()
+	toast("Çekici pickup'ı nakliye sahasına getirdi.")
+
+func refresh_cargo_models():
+	if not is_instance_valid(pickup_mesh):
+		return
+	for n in cargo_models:
+		if is_instance_valid(n):
+			n.queue_free()
+	cargo_models.clear()
+	for i in range(min(cargo.size(),12)):
+		var p = Vector3(-0.53+float(i%3)*0.53,1.02+float(int(i/6))*0.36,0.98+float(int(i/3)%2)*0.68)
+		var node = Node3D.new()
+		pickup_mesh.add_child(node)
+		node.position = p
+		if not imported(node,"cardboard_box_01",Vector3.ZERO,0.43):
+			box(node,Vector3(0,0.18,0),Vector3(0.42,0.36,0.43),materials.box,false)
+		cargo_models.append(node)
+
+func near_unload():
+	return pickup.position.distance_to(DEPOT_POS)<12.0 or pickup.position.distance_to(DELIVERY_POS)<14.0
+
+func show_fuel():
+	panel_start("fuel","EMPIRE AKARYAKIT","Motorin • 32 TL / litre  /  Depo 60 L")
+	label(content,"Yakıt: %.1f / 60 L" % fuel,26)
+	if pickup.position.distance_to(FUEL_POS)>12:
+		label(content,"Pickup'ı istasyona getir.")
+	else:
+		for n in [5.0,15.0,60.0]:
+			var amount = min(n,60.0-fuel)
+			var cost = int(ceil(amount*32))
+			button(content,"%.1f L  •  %s" % [amount,cash_text(cost)],func(): refuel(amount,cost),amount<0.05 or cash<cost)
+	button(content,"Geri",close_panel)
+
+func refuel(amount,cost):
+	if pickup.position.distance_to(FUEL_POS)>12 or cash<cost:
+		return
+	fuel = min(60.0,fuel+amount)
+	cash -= cost
+	expenses += cost
+	save_game()
+	show_fuel()
+
+func show_garage():
+	panel_start("garage","ARAÇ SERVİSİ","Motor, kaporta ve yürüyen aksam.")
+	var cost = int((100-vehicle_condition)*22)
+	label(content,"Araç kondisyonu: %d%%" % int(vehicle_condition),24)
+	button(content,"Tamir et  •  "+cash_text(cost),func(): repair_pickup(cost),cash<cost or cost==0 or pickup.position.distance_to(GARAGE_POS)>14)
+	label(content,"Aracı servisin önüne park et.")
+	button(content,"Geri",close_panel)
+
+func repair_pickup(cost):
+	if cash<cost or pickup.position.distance_to(GARAGE_POS)>14:
+		return
+	cash -= cost
+	expenses += cost
+	vehicle_condition = 100
+	save_game()
+	show_garage()
+
+func show_delivery():
+	panel_start("delivery","ÇARŞI / TESLİMAT MERKEZİ","Depo yükünü buraya getir. Günde bir ek nakliye işi mevcut.")
+	label(content,"Araçta %d/12 eşya" % cargo.size(),22)
+	button(content,"Yükü teslim et",show_cargo,not near_unload())
+	button(content,"Günlük nakliye işi +1250 TL",complete_delivery_job,job_day==day or pickup.position.distance_to(DELIVERY_POS)>14 or odometer<50)
+	button(content,"İkinci el pazarı",show_market)
+	button(content,"Geri",close_panel)
+
+func complete_delivery_job():
+	if job_day==day or pickup.position.distance_to(DELIVERY_POS)>14 or odometer<50:
+		return
+	job_day = day
+	cash += 1250
+	revenue += 1250
+	save_game()
+	show_delivery()
+	toast("Nakliye görevi tamamlandı.")
+
+func town_road(x,z,w,d,vertical=false):
+	box(world,Vector3(x,0.025,z),Vector3(w,0.05,d),materials.asphalt,false)
+	var length = d if vertical else w
+	for n in range(int(length/9)):
+		var offset = -length/2+4.5+n*9
+		var p = Vector3(x,0.055,z+offset) if vertical else Vector3(x+offset,0.055,z)
+		var sz = Vector3(0.13,0.018,3.1) if vertical else Vector3(3.1,0.018,0.13)
+		box(world,p,sz,materials.white,false)
+	for side in [-1,1]:
+		if vertical:
+			box(world,Vector3(x+side*(w/2+1.0),0.055,z),Vector3(1.7,0.11,d),materials.ground,false)
+		else:
+			box(world,Vector3(x,0.055,z+side*(d/2+1.0)),Vector3(w,0.11,1.7),materials.ground,false)
+
+func town_building(x,z,w,d,h,mat_key,sign_text=""):
+	box(world,Vector3(x,h/2,z),Vector3(w,h,d),materials[mat_key])
+	box(world,Vector3(x,h+0.15,z),Vector3(w+0.4,0.3,d+0.4),materials.roof)
+	for row in range(max(1,int(h/2.8))):
+		for col in range(max(1,int(w/2.7))):
+			var xx = x-w/2+1.4+col*2.7
+			box(world,Vector3(xx,1.6+row*2.65,z+d/2+0.035),Vector3(1.48,1.25,0.06),materials.glass,false)
+			box(world,Vector3(xx,1.6+row*2.65,z-d/2-0.035),Vector3(1.48,1.25,0.06),materials.glass,false)
+	box(world,Vector3(x,1.06,z+d/2+0.08),Vector3(1.25,2.1,0.12),materials.frame,false)
+	if sign_text!="":
+		sign3d(world,sign_text,Vector3(x,2.85,z+d/2+0.18),0.36)
+
+func build_town():
+	town_road(0,70,344,13)
+	town_road(0,-64,344,13)
+	town_road(70,0,13,344,true)
+	town_road(-70,0,13,344,true)
+	town_road(0,48,12,46,true)
+	town_road(49,10,42,8)
+	town_road(-49,10,42,8)
+	# Gas station, market loading bay and vehicle service have interactive desks.
+	var fuel_desk = box(world,Vector3(95,0.6,78),Vector3(2.0,1.2,1.2),materials.yellow)
+	fuel_desk.set_meta("kind","fuel")
+	fuel_desk.set_meta("label","AKARYAKIT")
+	box(world,Vector3(95,4.1,78),Vector3(16,0.35,9),materials.blue)
+	for x in [88,102]:
+		box(world,Vector3(x,2,81),Vector3(0.35,4,0.35),materials.frame)
+	sign3d(world,"EMPIRE  •  AKARYAKIT",Vector3(95,4.18,83),0.46)
+	lamp(Vector3(95,3.8,78),3.2)
+	service_building(98,-78,14,10,"ÇARŞI TESLİMAT","delivery")
+	service_building(-94,50,14,10,"ARAÇ SERVİSİ","garage")
+	# Large distinct neighborhoods, setbacks and sidewalks.
+	for i in range(6):
+		var x = -143.0+i*24.0
+		town_building(x,-105,14,12,6.0+float(i%3)*2.8,"brick","TİCARET" if i==2 else "")
+		town_building(x,108,13,14,5.5+float(i%2)*3.0,"wall","" )
+	for i in range(5):
+		var z = -130.0+i*26.0
+		town_building(124,z,18,14,7.0+float(i%3)*3.0,"wall","")
+		town_building(-125,z,17,15,5.5+float(i%2)*4.0,"brick","")
+	for i in range(5):
+		town_building(95+i*15,125,11,12,5.0,"wall","")
+	# Street lighting and greenery along the main streets.
+	for n in range(11):
+		var x = -150+n*30
+		for z in [60.0,-54.0]:
+			cylinder(world,Vector3(x,3.1,z),0.085,6.2,materials.frame)
+			box(world,Vector3(x,6.1,z),Vector3(1.25,0.12,0.30),materials.frame,false)
+		make_tree(Vector3(x,0,87))
+		make_tree(Vector3(x,0,-87))
+	for z in [-120,-90,-30,0,30,90,120]:
+		make_tree(Vector3(82,0,z))
+		make_tree(Vector3(-82,0,z))
+	sign3d(world,"SANAYİ  /  DEPO SAHASI",Vector3(0,3.8,46),0.48)
+	sign3d(world,"ÇARŞI  →",Vector3(74,2.7,-60),0.42)
+	sign3d(world,"SERVİS  ←",Vector3(-73,2.7,65),0.42)
