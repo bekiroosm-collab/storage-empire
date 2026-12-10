@@ -1,6 +1,6 @@
-# STORAGE EMPIRE — v0.4B Living Town
+# STORAGE EMPIRE — v0.4C Signature Edition
 Windows 64-bit / Godot 4.4.1.
 ZIP dosyasının tamamını çıkar. Storage Empire klasöründeki StorageEmpire.exe'yi aç. StorageEmpire.pck zorunlu oyun verisi; EXE ile aynı yerde kalmalıdır. Data/people.json karakter konuşmalarını içerir; Licenses kaynak lisanslarıdır. Kurulum gerekmez.
 Kariyer: %APPDATA%/Godot/app_userdata/Storage Empire/career.json (eski kayıtla uyumlu).
 WASD/fare: yürü, E: etkileşim/konuş, Shift: koş, TAB: ihaleler, I: envanter, M: pazar, Q: mağaza, J: işletme, K: kasaba rehberi, G: harita, N: yeni gün, V: araca bin/in, C: kamera, Space: fren, R: yükle, L: yük, T: çekici, F: fener, F11: tam ekran.
-Müşteriler mağaza açıkken gün içinde rafları ziyaret eder ve fiyat/talebe bağlı alışveriş yapar. Personel ve günlük maaş sistemi var. Karakterler hazır rotalarda yürür; tam navmesh/konuşma seslendirmesi henüz yok. Bazı model indirmeleri başarısız olursa yedek modeller kullanılır. Araç fiziği arcade simülasyonudur.
+Müşteriler mağaza açıkken gün içinde rafları ziyaret eder ve fiyat/talebe bağlı alışveriş yapar. Personel ve günlük maaş sistemi var. Karakterler hazır rotalarda yürür; tam navmesh henüz yok. Türkçe sentetik seslendirmeler, özgün prosedürel menü müziği, atmosfer ve etkileşim efektleri, altyazılar ve ayrı ses ayarları eklendi. Bazı model indirmeleri başarısız olursa yedek modeller kullanılır. Araç fiziği arcade simülasyonudur.

@@ -50,6 +50,30 @@ var torch: SpotLight3D
 var sun: DirectionalLight3D
 var environment: Environment
 var started = false
+var menu_music: AudioStreamPlayer
+var town_ambience: AudioStreamPlayer
+var voice_player: AudioStreamPlayer
+var sfx_player: AudioStreamPlayer
+var step_player: AudioStreamPlayer
+var audio_cache = {}
+var voice_index = {}
+var music_volume = 0.65
+var effects_volume = 0.80
+var voices_volume = 0.85
+var ambience_volume = 0.60
+var subtitles_on = true
+var subtitle_box: PanelContainer
+var subtitle_label: Label
+var subtitle_timer = 0.0
+var menu_info: Control
+var menu_shade: TextureRect
+var intro_skip: Label
+var foot_clock = 0.0
+var music_mode = ""
+var font_display: Font
+var font_body: Font
+var intro_spoken = false
+var settings_sync = false
 var people_clock = 0.0
 var customer_sales_today = 0
 var customer_visits_today = 0
@@ -131,6 +155,7 @@ func _ready():
 	rng.randomize()
 	load_npc_profiles()
 	load_game()
+	build_audio()
 	if lots.is_empty():
 		generate_lots()
 	else:
@@ -463,9 +488,17 @@ func _physics_process(delta):
 	if moving:
 		find_target()
 		camera.position.y = 1.62 + sin(Time.get_ticks_msec()*0.011)*0.026*min(v.length(),1.0)
+		if v.length()>0.15 and player.is_on_floor():
+			foot_clock -= delta
+			if foot_clock<=0:
+				foot_clock = 0.33 if speed>5.0 else 0.49
+				play_step()
+		else:
+			foot_clock = 0.0
 
 func _process(delta):
 	update_cinematic(delta)
+	update_presentation(delta)
 	if not started:
 		animate_visitors(delta*0.5,false)
 	if started and overlay == "":
@@ -638,7 +671,7 @@ func save_game():
 		pickup_yaw = pickup.rotation.y
 	var f = FileAccess.open(SAVE,FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"truck_pos":[pickup_saved.x,pickup_saved.y,pickup_saved.z],"truck_yaw":pickup_yaw,"fuel":fuel,"vehicle_condition":vehicle_condition,"odometer":odometer,"job_day":job_day,"held":carried_item,"shop_stock":shop_stock,"shop_level":shop_level,"shop_staff":shop_staff,"payroll_day":payroll_day,"customer_sales_today":customer_sales_today,"customer_visits_today":customer_visits_today,"buyer_history":buyer_history,"sound":sound_enabled}))
+		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"truck_pos":[pickup_saved.x,pickup_saved.y,pickup_saved.z],"truck_yaw":pickup_yaw,"fuel":fuel,"vehicle_condition":vehicle_condition,"odometer":odometer,"job_day":job_day,"held":carried_item,"shop_stock":shop_stock,"shop_level":shop_level,"shop_staff":shop_staff,"payroll_day":payroll_day,"customer_sales_today":customer_sales_today,"customer_visits_today":customer_visits_today,"buyer_history":buyer_history,"music_vol":music_volume,"effects_vol":effects_volume,"voice_vol":voices_volume,"ambient_vol":ambience_volume,"subtitles":subtitles_on,"sound":sound_enabled}))
 
 func load_game():
 	if not FileAccess.file_exists(SAVE):
@@ -681,6 +714,11 @@ func load_game():
 		customer_visits_today = int(d.get("customer_visits_today",0))
 		buyer_history = d.get("buyer_history",[])
 		sound_enabled = bool(d.get("sound",true))
+		music_volume = clamp(float(d.get("music_vol",0.65)),0,1)
+		effects_volume = clamp(float(d.get("effects_vol",0.80)),0,1)
+		voices_volume = clamp(float(d.get("voice_vol",0.85)),0,1)
+		ambience_volume = clamp(float(d.get("ambient_vol",0.60)),0,1)
+		subtitles_on = bool(d.get("subtitles",true))
 
 func cash_text(v):
 	return str(int(v))+" TL"
@@ -710,12 +748,15 @@ func button(parent, text, callback: Callable, disabled = false):
 	var b = Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(0,46)
-	b.add_theme_font_size_override("font_size",17)
-	b.add_theme_stylebox_override("normal",style(Color(0.20,0.24,0.25),Color(0.34,0.38,0.36),8))
-	b.add_theme_stylebox_override("hover",style(Color(0.32,0.38,0.33),Color(0.78,0.65,0.43),8))
+	b.add_theme_font_size_override("font_size",18)
+	if font_body:
+		b.add_theme_font_override("font",font_body)
+	b.add_theme_stylebox_override("normal",style(Color(0.10,0.14,0.16),Color(0.29,0.34,0.35),5))
+	b.add_theme_stylebox_override("hover",style(Color(0.21,0.26,0.26),Color(0.86,0.68,0.38),5))
 	b.add_theme_stylebox_override("pressed",style(Color(0.42,0.43,0.29),Color(0.78,0.65,0.43),8))
 	b.disabled = disabled
-	b.pressed.connect(callback)
+	b.mouse_entered.connect(func(): play_effect("ui_hover",-16))
+	b.pressed.connect(func(): play_effect("ui_click",-9); callback.call())
 	parent.add_child(b)
 	return b
 
@@ -726,10 +767,11 @@ func build_ui():
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(root)
+	setup_presentation(root)
 	menu_backdrop = ColorRect.new()
 	root.add_child(menu_backdrop)
 	menu_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu_backdrop.color = Color(0.015,0.02,0.025,0.36)
+	menu_backdrop.color = Color(0.015,0.02,0.025,0.48)
 	menu_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud = Label.new()
 	root.add_child(hud)
@@ -812,6 +854,7 @@ func build_ui():
 	vehicle_hud.add_theme_color_override("font_color",Color(0.97,0.84,0.60))
 	vehicle_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vehicle_hud.hide()
+	build_subtitles(root)
 	var scroll = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
@@ -836,6 +879,10 @@ func panel_start(id, title, subtitle):
 	if is_instance_valid(vehicle_hud):
 		vehicle_hud.hide()
 	overlay = id
+	if is_instance_valid(menu_shade):
+		menu_shade.visible = id=="menu"
+	if is_instance_valid(menu_info):
+		menu_info.visible = id=="menu"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	panel.visible = true
 	menu_backdrop.show()
@@ -850,6 +897,8 @@ func panel_start(id, title, subtitle):
 		child.queue_free()
 	label(content,"S T O R A G E   /   E M P I R E",13,Color(0.83,0.68,0.42))
 	title_label = label(content,title,36,Color(0.96,0.90,0.77))
+	if font_display:
+		title_label.add_theme_font_override("font",font_display)
 	label(content,subtitle,17,Color(0.67,0.71,0.70))
 	refresh_hud()
 
@@ -859,6 +908,8 @@ func close_panel():
 	overlay = ""
 	panel.hide()
 	menu_backdrop.hide()
+	menu_shade.hide()
+	menu_info.hide()
 	objective_label.show()
 	mini_map.show()
 	if drive_mode:
@@ -872,20 +923,36 @@ func close_panel():
 func show_menu():
 	if cinematic:
 		cinematic.current = true
-	panel_start("menu","STORAGE\nEMPIRE","DEPO AVCILIĞI  /  TİCARET SİMÜLASYONU")
-	title_label.add_theme_font_size_override("font_size",82)
-	label(content,"Her kapının ardında başka bir hikâye.",21,Color(0.90,0.78,0.56))
-	label(content,"GÜN %d   •   %s   •   İTİBAR %d" % [day,cash_text(cash),reputation],16)
-	button(content,"KARİYERE DEVAM ET" if day > 1 or won > 0 else "YENİ KARİYERE BAŞLA",func(): started=true; close_panel(); toast("TAB: ihaleler  /  G: harita"))
-	button(content,"Grafik ve ses ayarları",show_settings)
-	button(content,"Oynanış rehberi",show_help)
-	button(content,"Oyundan çık",func(): get_tree().quit())
-	label(content,"EARLY ACCESS  /  v0.4B  •  LIVING TOWN",12)
+	panel_start("menu","STORAGE\nEMPIRE","DEPO AVCILIĞI   /   TİCARET SİMÜLASYONU")
+	title_label.add_theme_font_size_override("font_size",92)
+	label(content,"Her kapının ardında bir fırsat.",22,Color(0.92,0.80,0.58))
+	var summary = PanelContainer.new()
+	summary.add_theme_stylebox_override("panel",style(Color(0.06,0.09,0.10,0.84),Color(0.38,0.35,0.28),5))
+	content.add_child(summary)
+	var info = VBoxContainer.new()
+	summary.add_child(info)
+	label(info,"KARİYER KAYDI",13,Color(0.76,0.66,0.46))
+	label(info,"GÜN %02d     /     %s     /     İTİBAR %d" % [day,cash_text(cash),reputation],18)
+	var play = button(content,"▶   KARİYERE DEVAM ET" if day>1 or won>0 else "▶   KARİYERE BAŞLA",start_career_4c)
+	play.custom_minimum_size.y = 61
+	play.add_theme_stylebox_override("normal",style(Color(0.72,0.51,0.23),Color(0.96,0.76,0.42),5))
+	play.add_theme_stylebox_override("hover",style(Color(0.88,0.66,0.34),Color(1,0.88,0.56),5))
+	play.add_theme_color_override("font_color",Color(0.04,0.06,0.07))
+	play.add_theme_color_override("font_hover_color",Color(0.04,0.06,0.07))
+	button(content,"AYARLAR",show_settings)
+	button(content,"SAHA REHBERİ",show_help)
+	button(content,"ÇIKIŞ",func(): get_tree().quit())
+	label(content,"v0.4C   /   SIGNATURE EDITION   •   EARLY ACCESS",13,Color(0.55,0.61,0.63))
+	menu_info.show()
+	menu_shade.show()
+	menu_backdrop.hide()
 
-func show_help():
-	panel_start("help","Saha rehberi","Depo satın al, kutuları aç, yükleme alanına teslim et ve değerinde sat.")
-	label(content,"WASD • Yürü / Shift • Koş / Fare • Bak / E • Etkileşim\nTAB • İhaleler / I • Envanter / M • Pazar / J • İşletme\nG • Harita / N • Yeni gün / F • El feneri / F11 • Tam ekran\nV • Araca bin/in / C • Kamera / Space • Fren\nR • Yükle / L • Yük işlemleri / T • Çekici\nK • Kasaba rehberi / E • Karakterle konuş")
-	button(content,"Ana menü",show_menu)
+func start_career_4c():
+	started = true
+	close_panel()
+	play_effect("success")
+	speak("welcome","Kasabaya hoş geldin. Bugünün ihaleleri hazır.",5.0)
+	toast("TAB: ihaleler  /  G: harita")
 
 func show_pause():
 	panel_start("pause","Mola","Kariyerin otomatik kaydediliyor.")
@@ -895,16 +962,25 @@ func show_pause():
 	button(content,"Kaydet ve çık",func(): save_game(); get_tree().quit())
 
 func show_settings():
-	panel_start("settings","Grafik ayarları","RTX 2050 için önce 1080p dengeli ayarı dene. F11 tam ekran.")
-	for preset in [ ["Performans",0.65,false],["Dengeli",0.85,true],["Yüksek",1.0,true] ]:
+	panel_start("settings","AYARLAR","Görüntü, ses ve erişilebilirlik")
+	label(content,"GÖRÜNTÜ",15,Color(0.89,0.75,0.49))
+	for preset in [["Performans",0.65,false],["Dengeli",0.85,true],["Yüksek",1.0,true]]:
 		var p = preset
 		button(content,p[0],func(): get_viewport().scaling_3d_scale=p[1]; environment.ssao_enabled=p[2]; environment.glow_enabled=p[2]; environment.ssil_enabled=p[2]; toast("Grafik ayarı: "+p[0]))
 	button(content,"Tam ekran / pencere",func(): get_window().mode=Window.MODE_WINDOWED if get_window().mode!=Window.MODE_WINDOWED else Window.MODE_FULLSCREEN)
+	var res = HBoxContainer.new()
+	content.add_child(res)
 	for resolution in [Vector2i(1280,720),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3840,2160)]:
 		var r = resolution
-		button(content,"%d × %d" % [r.x,r.y],func(): get_window().mode=Window.MODE_WINDOWED; get_window().size=r; toast("Çözünürlük değiştirildi."))
-	button(content,"Ses: "+("Açık" if sound_enabled else "Kapalı"),func(): sound_enabled=not sound_enabled; save_game(); show_settings())
-	button(content,"Geri",func(): if_back_settings())
+		button(res,"%d × %d" % [r.x,r.y],func(): get_window().mode=Window.MODE_WINDOWED; get_window().size=r)
+	label(content,"SES",15,Color(0.89,0.75,0.49))
+	audio_slider("Müzik",music_volume,"music")
+	audio_slider("Efektler",effects_volume,"effects")
+	audio_slider("Türkçe seslendirme",voices_volume,"voice")
+	audio_slider("Ortam",ambience_volume,"ambient")
+	button(content,"Altyazılar: "+("Açık" if subtitles_on else "Kapalı"),func(): subtitles_on=not subtitles_on; save_game(); show_settings())
+	button(content,"Tüm sesler: "+("Açık" if sound_enabled else "Kapalı"),func(): sound_enabled=not sound_enabled; sync_audio(); save_game(); show_settings())
+	button(content,"Kaydet ve geri",func(): save_game(); if_back_settings())
 
 func if_back_settings():
 	if started:
@@ -936,6 +1012,7 @@ func show_auction(idx):
 	if lot.get("leader","")!="":
 		bid_log.append("Son rakip: "+str(lot.leader))
 	render_auction()
+	speak("auction_start","İhale başladı. Tekliflerinizi alalım.",3.5)
 
 func render_auction():
 	panel_start("auction","Depo %02d  /  %s" % [auction_index+1,ZONES[auction_index]],"Görünür ipucu: "+str(lots[auction_index].get("clue","Karışık eşya"))+". Teklifler gerçek değer garantisi değildir.")
@@ -964,8 +1041,9 @@ func place_bid():
 		bid_price = counter+250
 		lots[auction_index].bid = bid_price
 		save_game()
-		play_chime(330.0)
+		play_effect("bid")
 		render_auction()
+		speak("bid_counter","Rakip yeni teklif verdi.",2.6)
 		return
 	var lot = lots[auction_index]
 	lot.status = "owned"
@@ -981,6 +1059,8 @@ func place_bid():
 	save_game()
 	close_panel()
 	toast("İhale kazanıldı! Depo kapısı açılıyor.")
+	play_effect("door")
+	speak("auction_win","İhale sizin. Deponuz açılıyor.",3.6)
 	refresh_hud()
 
 func open_crate(n,idx):
@@ -994,7 +1074,7 @@ func open_crate(n,idx):
 	item.opened = true
 	carried_item = item.duplicate(true)
 	refresh_held()
-	play_chime(740.0)
+	play_effect("crate")
 	var key = str(n)+":"+str(idx)
 	if prop_nodes.has(key):
 		prop_nodes[key].queue_free()
@@ -1052,6 +1132,7 @@ func sell_item(idx):
 	inventory.remove_at(idx)
 	sold += 1
 	reputation += 1
+	play_effect("cash")
 	save_game()
 	show_inventory()
 
@@ -1087,10 +1168,12 @@ func status_text(v):
 		_: return "SATILDI"
 
 func set_panel_layout(is_menu):
-	panel.offset_left = -740 if is_menu else -400
-	panel.offset_right = -130 if is_menu else 400
-	panel.offset_top = -335 if is_menu else -350
-	panel.offset_bottom = 335 if is_menu else 350
+	panel.offset_left = -745 if is_menu else -425
+	panel.offset_right = -180 if is_menu else 425
+	panel.offset_top = -370 if is_menu else -355
+	panel.offset_bottom = 370 if is_menu else 355
+	var theme_panel = style(Color(0.035,0.055,0.065,0.0) if is_menu else Color(0.045,0.065,0.075,0.98),Color(0.40,0.36,0.25,0.0) if is_menu else Color(0.48,0.42,0.30),6)
+	panel.add_theme_stylebox_override("panel",theme_panel)
 
 func build_cinematic():
 	cinematic = Camera3D.new()
@@ -1111,7 +1194,20 @@ func build_cinematic():
 	intro_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	intro_label.add_theme_font_size_override("font_size",43)
 	intro_label.add_theme_color_override("font_color",Color(0.94,0.79,0.53))
-	intro_label.text = "E M P I R E   S T U D I O\n\n[ Bir tuşa basarak geç ]"
+	intro_label.text = "E M P I R E   S T U D I O"
+	if font_display:
+		intro_label.add_theme_font_override("font",font_display)
+	intro_skip = Label.new()
+	intro_cover.add_child(intro_skip)
+	intro_skip.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	intro_skip.offset_left = -350
+	intro_skip.offset_right = 350
+	intro_skip.offset_top = -78
+	intro_skip.offset_bottom = -38
+	intro_skip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	intro_skip.text = "DEVAM ETMEK İÇİN BİR TUŞA BAS"
+	intro_skip.add_theme_font_size_override("font_size",15)
+	intro_skip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	audio_player = AudioStreamPlayer.new()
 	add_child(audio_player)
 
@@ -1122,11 +1218,15 @@ func start_intro():
 	hud.hide()
 	crosshair.hide()
 	intro_cover.show()
+	menu_info.hide()
+	menu_shade.hide()
+	intro_spoken = false
+	play_effect("intro")
 
 func finish_intro():
 	intro_cover.hide()
 	show_menu()
-	play_chime(220.0)
+	play_effect("ui_click")
 
 func update_cinematic(delta):
 	if not cinematic:
@@ -1138,15 +1238,30 @@ func update_cinematic(delta):
 			model.rotate_y(delta*0.45)
 	if not started:
 		menu_clock += delta
-		cinematic.position = Vector3(24.0+sin(menu_clock*0.12)*8.0,7.2+sin(menu_clock*0.08)*1.5,19.0+cos(menu_clock*0.12)*5.0)
-		cinematic.look_at(Vector3(2.0,1.8,-3.0))
-	if overlay == "intro":
+		var phase = fmod(menu_clock,24.0)/24.0
+		cinematic.position = Vector3(27+sin(phase*TAU)*12.0,7.0+sin(phase*TAU)*2.0,21.0+cos(phase*TAU)*6.0)
+		cinematic.look_at(Vector3(0,1.9,-4))
+	if overlay=="intro":
 		intro_time += delta
-		if intro_time < 1.8:
+		if intro_time<1.7:
+			intro_label.text = "E M P I R E   S T U D I O"
 			intro_cover.color.a = 1.0
-		elif intro_time < 4.7:
-			intro_label.text = "STORAGE EMPIRE\n\nHer kapının ardında bir fırsat."
-			intro_cover.color.a = clamp(1.0-(intro_time-1.8)*0.34,0.12,1.0)
+		elif intro_time<4.4:
+			var p = (intro_time-1.7)/2.7
+			cinematic.position = Vector3(-38+12*p,8-2*p,25-8*p)
+			cinematic.look_at(Vector3(0,2,-5))
+			intro_cover.color.a = max(0.12,1.0-p*1.3)
+			intro_label.text = "BİR KASABA.\nBİNLERCE FIRSAT."
+		elif intro_time<7.1:
+			var p = (intro_time-4.4)/2.7
+			cinematic.position = Vector3(17-12*p,4.8,12+6*p)
+			cinematic.look_at(Vector3(-19,1,22))
+			intro_cover.color.a = 0.18
+			intro_label.text = "KAZAN  /  TAŞI  /  SAT"
+		elif intro_time<9.4:
+			intro_label.text = "STORAGE EMPIRE"
+			intro_label.add_theme_font_size_override("font_size",74)
+			intro_cover.color.a = clamp((intro_time-7.1)*0.40,0.15,1.0)
 		else:
 			finish_intro()
 
@@ -1354,6 +1469,8 @@ func deliver_cargo():
 	save_game()
 	play_chime(540.0)
 	show_cargo()
+	play_effect("success")
+	speak("delivery","Yük teslim alındı. İyi çalışmalar.",3.2)
 	toast("Yük satış envanterine aktarıldı.")
 
 func appraisal_cost(item):
@@ -1452,6 +1569,7 @@ func advance_day():
 	close_panel()
 	refresh_hud()
 	toast("Yeni ihaleler hazır.")
+	speak("new_day","Yeni gün başladı. İhaleler hazır.",3.4)
 
 func objective_text():
 	if not carried_item.is_empty():
@@ -1493,6 +1611,7 @@ func drop_to_load():
 	save_game()
 	refresh_hud()
 	play_chime(490.0)
+	play_effect("load")
 	toast("Eşya araca yüklendi. V ile araca bin; yükü depoda ya da çarşıda teslim et.")
 
 func detail_world():
@@ -2264,6 +2383,9 @@ func customer_purchase(name,favorite,budget):
 	save_game()
 	refresh_hud()
 	toast(name+" mağazadan "+item.name+" aldı • "+cash_text(ask))
+	play_effect("cash")
+	if started and overlay=="":
+		speak("customer_sale","Mağazanızda yeni bir satış gerçekleşti.",3.5)
 	return true
 
 func change_ask(idx,factor):
@@ -2288,8 +2410,13 @@ func talk_to_person(idx):
 	var defaults = {"rival":"İhale fiyatları hızla değişiyor. Ben kendi alanımdaki ürünleri takip ediyorum.","worker":"Depolar, çarşı ve servis haritada işaretli. İşin düşerse uğra.","resident":"Kasabada işler sabah erken başlar.","customer":"Raflarda ilgimi çeken bir ürün var mı diye bakıyorum.","staff":"Mağazadaki müşterilere yardımcı oluyorum."}
 	var lines = npc_profiles.get(p.role,[])
 	var dialogue = defaults.get(p.role,"Merhaba.")
+	var clip = ""
 	if lines is Array and not lines.is_empty():
-		dialogue = str(lines[rng.randi_range(0,lines.size()-1)])
+		var line_id = rng.randi_range(0,lines.size()-1)
+		dialogue = str(lines[line_id])
+		clip = str(p.role)+"_"+str(line_id)
+	if clip!="":
+		speak(clip,p.name+": "+dialogue,6.0)
 	panel_start("talk",p.name+"  /  "+role_title(p.role),dialogue)
 	if p.role=="rival":
 		for r in rival_roster:
@@ -2340,3 +2467,191 @@ func show_buyer_history():
 		label(content,"Gün %d  •  %s  •  %s  •  %s" % [int(h.day),h.name,h.item,cash_text(h.amount)],18)
 	button(content,"Kasaba rehberi",show_people)
 	button(content,"Geri",close_panel)
+
+func build_audio():
+	for id in ["Music","Effects","Voice","Ambience"]:
+		if AudioServer.get_bus_index(id)<0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count-1,id)
+	menu_music = make_audio_player("Music")
+	town_ambience = make_audio_player("Ambience")
+	voice_player = make_audio_player("Voice")
+	sfx_player = make_audio_player("Effects")
+	step_player = make_audio_player("Effects")
+	if ResourceLoader.exists("res://assets/fonts/display.ttf"):
+		font_display = load("res://assets/fonts/display.ttf")
+	if ResourceLoader.exists("res://assets/fonts/body.ttf"):
+		font_body = load("res://assets/fonts/body.ttf")
+	sync_audio()
+
+func make_audio_player(bus):
+	var p = AudioStreamPlayer.new()
+	add_child(p)
+	p.bus = bus
+	return p
+
+func sync_audio():
+	for pair in [["Music",music_volume],["Effects",effects_volume],["Voice",voices_volume],["Ambience",ambience_volume]]:
+		var index = AudioServer.get_bus_index(pair[0])
+		if index>=0:
+			AudioServer.set_bus_volume_db(index,linear_to_db(max(0.001,float(pair[1]))))
+			AudioServer.set_bus_mute(index,not sound_enabled or float(pair[1])<=0.001)
+	if is_instance_valid(engine_audio):
+		engine_audio.bus = "Effects"
+	if is_instance_valid(audio_player):
+		audio_player.bus = "Effects"
+
+func audio_slider(name,value,key):
+	var row = HBoxContainer.new()
+	content.add_child(row)
+	var l = label(row,name,18)
+	l.custom_minimum_size.x = 185
+	var slider = HSlider.new()
+	slider.min_value = 0
+	slider.max_value = 1
+	slider.step = 0.05
+	slider.value = value
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(slider)
+	var amount = label(row,"%d%%" % int(value*100),16)
+	amount.custom_minimum_size.x = 56
+	slider.value_changed.connect(func(v):
+		match key:
+			"music": music_volume=v
+			"effects": effects_volume=v
+			"voice": voices_volume=v
+			"ambient": ambience_volume=v
+		amount.text="%d%%" % int(v*100)
+		sync_audio()
+	)
+
+func stream_for(id,loop=false):
+	if audio_cache.has(id):
+		return audio_cache[id]
+	var path = "res://assets/audio/"+id+".wav"
+	if not ResourceLoader.exists(path):
+		return null
+	var stream = load(path)
+	if stream is AudioStreamWAV and loop:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_begin = 0
+		stream.loop_end = int(stream.get_length()*stream.mix_rate)
+	audio_cache[id] = stream
+	return stream
+
+func play_effect(id,db=-6):
+	if not sound_enabled or not is_instance_valid(sfx_player):
+		return
+	var stream = stream_for(id)
+	if stream:
+		sfx_player.stream = stream
+		sfx_player.volume_db = db
+		sfx_player.play()
+
+func play_step():
+	if not sound_enabled:
+		return
+	var stream = stream_for("step_"+str(rng.randi_range(0,3)))
+	if stream:
+		step_player.stream = stream
+		step_player.volume_db = -12
+		step_player.pitch_scale = rng.randf_range(0.93,1.07)
+		step_player.play()
+
+func speak(id,text,duration=4.0):
+	if sound_enabled and is_instance_valid(voice_player):
+		var stream = stream_for("voice_"+id)
+		if stream:
+			voice_player.stream = stream
+			voice_player.volume_db = -1
+			voice_player.play()
+			duration = max(duration,stream.get_length()+0.4)
+	if subtitles_on and is_instance_valid(subtitle_box):
+		subtitle_label.text = text
+		subtitle_box.show()
+		subtitle_timer = duration
+
+func setup_presentation(root):
+	menu_shade = TextureRect.new()
+	root.add_child(menu_shade)
+	menu_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	menu_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var g = Gradient.new()
+	g.offsets = PackedFloat32Array([0.0,0.34,0.66,1.0])
+	g.colors = PackedColorArray([Color(0.025,0.037,0.043,0.99),Color(0.025,0.037,0.043,0.93),Color(0.025,0.037,0.043,0.25),Color(0.025,0.037,0.043,0.02)])
+	var tex = GradientTexture2D.new()
+	tex.gradient = g
+	tex.width = 1024
+	tex.height = 8
+	tex.fill_from = Vector2.ZERO
+	tex.fill_to = Vector2(1,0)
+	menu_shade.texture = tex
+	menu_info = Control.new()
+	root.add_child(menu_info)
+	menu_info.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var top = Label.new()
+	menu_info.add_child(top)
+	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	top.offset_left = -350
+	top.offset_right = -35
+	top.offset_top = 35
+	top.offset_bottom = 75
+	top.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	top.text = "EMPIRE STUDIO   /   2026"
+	top.add_theme_font_size_override("font_size",18)
+	top.add_theme_constant_override("outline_size",5)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bottom = Label.new()
+	menu_info.add_child(bottom)
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	bottom.offset_left = -560
+	bottom.offset_right = -35
+	bottom.offset_top = -90
+	bottom.offset_bottom = -26
+	bottom.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	bottom.text = "EMPIRE TOWN\nSANAYİ BÖLGESİ  /  AÇIK DÜNYA"
+	bottom.add_theme_font_size_override("font_size",18)
+	bottom.add_theme_constant_override("outline_size",5)
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_info.hide()
+	menu_shade.hide()
+
+func build_subtitles(root):
+	subtitle_box = PanelContainer.new()
+	root.add_child(subtitle_box)
+	subtitle_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	subtitle_box.offset_left = -475
+	subtitle_box.offset_right = 475
+	subtitle_box.offset_top = -238
+	subtitle_box.offset_bottom = -178
+	subtitle_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	subtitle_box.add_theme_stylebox_override("panel",style(Color(0.02,0.03,0.04,0.89),Color(0.37,0.38,0.36),5))
+	subtitle_label = Label.new()
+	subtitle_box.add_child(subtitle_label)
+	subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subtitle_label.add_theme_font_size_override("font_size",20)
+	subtitle_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	subtitle_box.hide()
+
+func update_presentation(delta):
+	if not is_instance_valid(menu_music):
+		return
+	var mode = "menu" if not started else "town"
+	if music_mode!=mode:
+		music_mode=mode
+		menu_music.stop()
+		town_ambience.stop()
+		var p = menu_music if mode=="menu" else town_ambience
+		var stream = stream_for("menu_theme" if mode=="menu" else "town_ambient",true)
+		if stream:
+			p.stream = stream
+			p.volume_db = -4 if mode=="menu" else -12
+			p.play()
+		sync_audio()
+	if subtitle_timer>0:
+		subtitle_timer -= delta
+		if subtitle_timer<=0 and is_instance_valid(subtitle_box):
+			subtitle_box.hide()

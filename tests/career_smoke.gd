@@ -8,6 +8,13 @@ func run():
 	root.add_child(g)
 	await process_frame
 	g.finish_intro()
+	assert(g.stream_for("menu_theme",true)!=null)
+	assert(g.stream_for("town_ambient",true)!=null)
+	assert(g.stream_for("voice_auction_start")!=null)
+	assert(g.stream_for("step_0")!=null)
+	g.show_settings()
+	assert(g.overlay=="settings")
+	g.show_menu()
 	g.started = true
 	g.close_panel()
 	g.cash = 100000
@@ -83,6 +90,7 @@ func run():
 	assert(g.buyer_history.size()>0)
 	g.advance_day()
 	assert(g.day>=2 and g.lots.size()==6)
+	print("PRESENTATION_SMOKE_PASS")
 	print("NPC_SMOKE_PASS imported=",g.npc_model_count," animated=",g.npc_animation_count)
 	print("DRIVE_SMOKE_PASS")
 	print("CAREER_SMOKE_PASS")
