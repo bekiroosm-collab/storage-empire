@@ -58,6 +58,9 @@ var shop_visuals = []
 var objective_label: Label
 var hud_tick = 0.0
 var menu_backdrop: ColorRect
+var mini_map: Control
+var menu_footer: Label
+var item_preview: SubViewportContainer
 var prop_alias = {"chair":"chair","tv":"tv","radio":"radio","tool":"tool","crate":"crate","watch":"watch","art":"art","book":"book","tech":"tech","camera":"camera","collect":"collect"}
 const UNIT_COUNT = 6
 const ZONES = ["Mahalle","Ev eşyası","Elektronik","Atölye","Koleksiyon","Premium"]
@@ -676,6 +679,17 @@ func build_ui():
 	panel.offset_top = -340
 	panel.offset_bottom = 340
 	panel.add_theme_stylebox_override("panel",style(Color(0.075,0.095,0.11,0.97),Color(0.61,0.50,0.33),16))
+	mini_map = DistrictMap.new()
+	mini_map.game = self
+	root.add_child(mini_map)
+	mini_map.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	mini_map.offset_left = -268
+	mini_map.offset_right = -20
+	mini_map.offset_top = 20
+	mini_map.offset_bottom = 190
+	mini_map.compact = true
+	mini_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mini_map.hide()
 	var scroll = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
@@ -690,6 +704,8 @@ func refresh_hud():
 		hud.text = "GÜN %02d   /   %02d:%02d\n%s    •    İtibar %d" % [day,int(day_time),int(fmod(day_time,1.0)*60),cash_text(cash),reputation]
 	if objective_label:
 		objective_label.text = "HEDEF  /  "+objective_text()
+	if is_instance_valid(mini_map):
+		mini_map.queue_redraw()
 
 func panel_start(id, title, subtitle):
 	overlay = id
@@ -697,6 +713,7 @@ func panel_start(id, title, subtitle):
 	panel.visible = true
 	menu_backdrop.show()
 	objective_label.hide()
+	mini_map.hide()
 	set_panel_layout(id=="menu")
 	hud.visible = id!="menu" and started
 	crosshair.visible = false
@@ -716,6 +733,7 @@ func close_panel():
 	panel.hide()
 	menu_backdrop.hide()
 	objective_label.show()
+	mini_map.show()
 	camera.current = true
 	hud.show()
 	crosshair.show()
@@ -750,8 +768,11 @@ func show_settings():
 	panel_start("settings","Grafik ayarları","RTX 2050 için önce 1080p dengeli ayarı dene. F11 tam ekran.")
 	for preset in [ ["Performans",0.65,false],["Dengeli",0.85,true],["Yüksek",1.0,true] ]:
 		var p = preset
-		button(content,p[0],func(): get_viewport().scaling_3d_scale=p[1]; environment.ssao_enabled=p[2]; environment.glow_enabled=p[2]; toast("Grafik ayarı: "+p[0]))
+		button(content,p[0],func(): get_viewport().scaling_3d_scale=p[1]; environment.ssao_enabled=p[2]; environment.glow_enabled=p[2]; environment.ssil_enabled=p[2]; toast("Grafik ayarı: "+p[0]))
 	button(content,"Tam ekran / pencere",func(): get_window().mode=Window.MODE_WINDOWED if get_window().mode!=Window.MODE_WINDOWED else Window.MODE_FULLSCREEN)
+	for resolution in [Vector2i(1280,720),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3840,2160)]:
+		var r = resolution
+		button(content,"%d × %d" % [r.x,r.y],func(): get_window().mode=Window.MODE_WINDOWED; get_window().size=r; toast("Çözünürlük değiştirildi."))
 	button(content,"Ses: "+("Açık" if sound_enabled else "Kapalı"),func(): sound_enabled=not sound_enabled; save_game(); show_settings())
 	button(content,"Geri",func(): if_back_settings())
 
@@ -847,6 +868,7 @@ func open_crate(n,idx):
 	save_game()
 	panel_start("reveal","Eşya bulundu!", "Depo %02d  /  %d kutu kaldı" % [n+1,remaining])
 	label(content,item.name,32,Color(0.94,0.78,0.46))
+	add_item_preview(item)
 	label(content,"Kondisyon: %d%%   •   Kategori: %s" % [int(item.cond),category(item)],23)
 	label(content,"Eşyayı eline aldın. Mavi nakliye aracına yürü, [E] veya yakınında [R] ile yükle.",16)
 	button(content,"Eşyayı taşı",close_panel)
@@ -907,8 +929,8 @@ func show_market():
 
 func show_day():
 	panel_start("day","Yeni gün","Açılmamış kutular ve bugünün ihaleleri kapanacak. Envanterin ve paran korunur.")
-	button(content,"Yeni güne geç • 200 TL gider",func(): advance_day())
-	if cash < 1000 and inventory.is_empty():
+	button(content,"Yeni güne geç • 200 TL gider",func(): advance_day(),not carried_item.is_empty())
+	if cash < 2500 and inventory.is_empty() and shop_stock.is_empty():
 		button(content,"Nakliye işi +2000 TL",func(): cash+=2000; save_game(); show_day())
 	button(content,"Vazgeç",close_panel)
 
@@ -968,6 +990,11 @@ func finish_intro():
 func update_cinematic(delta):
 	if not cinematic:
 		return
+	if is_instance_valid(item_preview) and is_instance_valid(item_preview.get_child(0)):
+		var pv = item_preview.get_child(0)
+		var model = pv.get_node_or_null("Turntable")
+		if is_instance_valid(model):
+			model.rotate_y(delta*0.45)
 	if not started:
 		menu_clock += delta
 		cinematic.position = Vector3(24.0+sin(menu_clock*0.12)*8.0,7.2+sin(menu_clock*0.08)*1.5,19.0+cos(menu_clock*0.12)*5.0)
@@ -1149,6 +1176,8 @@ func show_cargo():
 	for item in cargo:
 		label(content,item.name+"  •  "+category(item),16)
 	button(content,"Yükü teslim et  •  "+cash_text(40*cargo.size()),deliver_cargo,cargo.is_empty() or cash<40*cargo.size())
+	if not carried_item.is_empty():
+		button(content,"Elindeki eşyayı araca yükle",func(): drop_to_load(); show_cargo())
 	button(content,"Geri dön",close_panel)
 
 func deliver_cargo():
@@ -1186,6 +1215,7 @@ func show_deal(idx):
 	var item = inventory[idx]
 	var fair = sale_value(item)
 	panel_start("deal","Alıcıyla pazarlık",category(item)+"  /  "+item.name)
+	add_item_preview(item)
 	label(content,"Hızlı alım teklifi: "+cash_text(fair),24,Color(0.94,0.78,0.46))
 	if item.get("appraised",false) and item.get("fake",false):
 		label(content,"Taklit ürün — gerçek değeri çok daha düşük.",17,Color(0.95,0.53,0.42))
@@ -1414,8 +1444,10 @@ func settle_shop_day():
 
 class DistrictMap extends Control:
 	var game
+	var compact = false
 	func point(x,z):
-		return Vector2(36+(float(x)+54)/108.0*(size.x-72),30+(float(z)+45)/90.0*(size.y-60))
+		var margin = 10.0 if compact else 36.0
+		return Vector2(margin+(float(x)+54)/108.0*(size.x-margin*2),margin+(float(z)+45)/90.0*(size.y-margin*2))
 	func area(x,z,w,d,col):
 		var p = point(x-w/2,z-d/2)
 		var q = point(x+w/2,z+d/2)
@@ -1424,7 +1456,8 @@ class DistrictMap extends Control:
 	func mark(x,z,t,col):
 		var p = point(x,z)
 		draw_circle(p,5,col)
-		draw_string(ThemeDB.fallback_font,p+Vector2(9,-8),t,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color(0.94,0.92,0.84))
+		if not compact:
+			draw_string(ThemeDB.fallback_font,p+Vector2(9,-8),t,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color(0.94,0.92,0.84))
 	func _draw():
 		draw_rect(Rect2(Vector2.ZERO,size),Color(0.065,0.09,0.10))
 		area(0,0,108,90,Color(0.16,0.20,0.19))
@@ -1435,7 +1468,7 @@ class DistrictMap extends Control:
 			var col = Color(0.25,0.54,0.38) if status=="open" else Color(0.24,0.46,0.70) if status=="owned" else Color(0.35,0.38,0.39)
 			area(game.unit_x(n),-6,7.7,10,col)
 			var p = point(game.unit_x(n),-6)
-			draw_string(ThemeDB.fallback_font,p-Vector2(8,-5),str(n+1),HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
+			draw_string(ThemeDB.fallback_font,p-Vector2(5,-3),str(n+1),HORIZONTAL_ALIGNMENT_LEFT,-1,9 if compact else 17,Color.WHITE)
 		area(-37,6,11,9,Color(0.41,0.32,0.22))
 		area(34,-3,6,6,Color(0.41,0.32,0.22))
 		area(35,-17,12,9,Color(0.41,0.32,0.22))
@@ -1450,4 +1483,41 @@ class DistrictMap extends Control:
 		draw_circle(p,10,Color(0.96,0.74,0.33,0.22))
 		draw_circle(p,5,Color(1,0.83,0.40))
 		draw_arc(p,10,0,TAU,24,Color.WHITE,1.0)
-		draw_string(ThemeDB.fallback_font,Vector2(size.x-42,22),"N",HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color.WHEAT)
+		draw_string(ThemeDB.fallback_font,Vector2(size.x-27,19),"N",HORIZONTAL_ALIGNMENT_LEFT,-1,13 if compact else 19,Color.WHEAT)
+
+func add_item_preview(item):
+	item_preview = SubViewportContainer.new()
+	item_preview.custom_minimum_size = Vector2(0,230)
+	item_preview.stretch = true
+	content.add_child(item_preview)
+	var vp = SubViewport.new()
+	vp.size = Vector2i(700,230)
+	vp.own_world_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	item_preview.add_child(vp)
+	var env = WorldEnvironment.new()
+	var e = Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Color(0.075,0.095,0.11)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.78,0.82,0.88)
+	e.ambient_light_energy = 0.75
+	env.environment = e
+	vp.add_child(env)
+	var cam = Camera3D.new()
+	vp.add_child(cam)
+	cam.position = Vector3(1.65,1.12,2.2)
+	cam.look_at(Vector3(0,0.32,0))
+	cam.fov = 31
+	cam.current = true
+	var light = DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-38,-30,0)
+	light.light_energy = 1.8
+	vp.add_child(light)
+	var turn = Node3D.new()
+	turn.name = "Turntable"
+	vp.add_child(turn)
+	var alias = prop_alias.get(str(item.get("type","crate")),"crate")
+	if not imported(turn,alias,Vector3.ZERO,0.8):
+		if not imported(turn,"wooden_crate_02",Vector3.ZERO,0.8):
+			box(turn,Vector3(0,0.32,0),Vector3(0.8,0.64,0.7),materials.box,false)

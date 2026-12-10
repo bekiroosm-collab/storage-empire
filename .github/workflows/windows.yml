@@ -31,6 +31,12 @@ jobs:
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/import.log; then exit 1; fi
           godot --headless --path . --quit-after 90 2>&1 | tee /tmp/test.log
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
+      - name: Test full career loop
+        run: |
+          set -o pipefail
+          XDG_DATA_HOME=/tmp/storage-empire-test timeout 45 godot --headless --path . --script res://tests/career_smoke.gd 2>&1 | tee /tmp/career.log
+          grep CAREER_SMOKE_PASS /tmp/career.log
+          if grep -E 'SCRIPT ERROR|Parse Error' /tmp/career.log; then exit 1; fi
       - name: Export Windows EXE
         run: |
           mkdir -p build
