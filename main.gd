@@ -50,6 +50,25 @@ var torch: SpotLight3D
 var sun: DirectionalLight3D
 var environment: Environment
 var started = false
+var people_clock = 0.0
+var customer_sales_today = 0
+var customer_visits_today = 0
+var shop_staff = false
+var payroll_day = -1
+var last_customer_name = ""
+var npc_profiles = {}
+var rival_roster = [
+	{"name":"Selim","role":"Elektronikçi","style":"Temkinli","factor":0.63,"fav":"Elektronik"},
+	{"name":"Derya","role":"Antikacı","style":"Seçici","factor":0.71,"fav":"Antika"},
+	{"name":"Cem","role":"Toptancı","style":"Agresif","factor":0.80,"fav":"Alet"}
+]
+var buyer_history = []
+var active_customer = -1
+var npc_asset_cache = {}
+var npc_model_count = 0
+var npc_animation_count = 0
+var staff_vis: Node3D
+var people_notice: Label
 var pickup: CharacterBody3D
 var drive_camera: Camera3D
 var pickup_mesh: Node3D
@@ -110,6 +129,7 @@ var world_rng = RandomNumberGenerator.new()
 
 func _ready():
 	rng.randomize()
+	load_npc_profiles()
 	load_game()
 	if lots.is_empty():
 		generate_lots()
@@ -121,6 +141,7 @@ func _ready():
 	world_rng.seed = 70441
 	make_materials()
 	build_world()
+	populate_town()
 	build_player()
 	build_driving()
 	build_ui()
@@ -445,6 +466,8 @@ func _physics_process(delta):
 
 func _process(delta):
 	update_cinematic(delta)
+	if not started:
+		animate_visitors(delta*0.5,false)
 	if started and overlay == "":
 		day_time = min(20.0,day_time+delta*0.009)
 		update_lighting()
@@ -496,18 +519,22 @@ func _unhandled_input(event):
 				KEY_C: switch_drive_camera()
 				KEY_T: recover_pickup()
 				KEY_L: open_truck_cargo()
+				KEY_K: show_people()
 
 func find_target():
 	target = null
 	var from = camera.global_position
 	var to = from - camera.global_transform.basis.z*4.6
 	var query = PhysicsRayQueryParameters3D.create(from,to)
+	query.collision_mask = 3
 	query.exclude = [player.get_rid()]
 	var result = get_world_3d().direct_space_state.intersect_ray(query)
 	if not result.is_empty() and result.collider.has_meta("kind"):
 		target = result.collider
 		var k = target.get_meta("kind")
-		if k == "door":
+		if k == "npc":
+			prompt.text = "[E]   "+str(target.get_meta("label","KONUŞ"))
+		elif k == "door":
 			prompt.text = "[E]   DEPO İHALESİ"
 		elif k == "crate":
 			prompt.text = "[E]   KUTUYU AÇ / EŞYAYI AL" if lots[target.get_meta("index")].status == "owned" else "Bu depo sana ait değil."
@@ -515,7 +542,7 @@ func find_target():
 			prompt.text = "[E]   "+str(target.get_meta("label","İKİNCİ EL SATIŞ"))
 	else:
 		prompt.text = "[TAB] İhale   [G] Harita   [I] Envanter   [V] Araç   [L] Yük"
-	if player.position.distance_to(pickup.position)<4.8:
+	if player.position.distance_to(pickup.position)<4.8 and (not is_instance_valid(target) or target.get_meta("kind","")!="npc"):
 		prompt.text = "[V] Pickup’a bin  •  [L] Yük işlemleri  •  [R] Yükle"
 	if not carried_item.is_empty():
 		prompt.text += "   •   ELİNDE: "+str(carried_item.name)
@@ -546,6 +573,7 @@ func interact():
 		"fuel": show_fuel()
 		"delivery": show_delivery()
 		"garage": show_garage()
+		"npc": talk_to_person(int(target.get_meta("person")))
 
 func unit_x(n):
 	return (float(n)-2.5)*8.0
@@ -577,7 +605,15 @@ func new_lot(n):
 	var total = 0
 	for item in items:
 		total += value_of(item)
-	return {"status":"open","items":items,"start":700+n*380+250*rng.randi_range(0,3),"limit":max(1000,int(total*rng.randf_range(0.35,0.78)/250)*250),"paid":0,"bid":0,"leader":"","clue":category(items[0])}
+	var clue = category(items[0])
+	var rivals = []
+	var maximum = 0
+	for r in rival_roster:
+		var factor = float(r.factor)*(1.12 if r.fav==clue else 0.82)*rng.randf_range(0.80,1.10)
+		var limit = max(750,int(total*factor/250)*250)
+		maximum = max(maximum,limit)
+		rivals.append({"name":r.name,"limit":limit,"style":r.style})
+	return {"status":"open","items":items,"start":700+n*380+250*rng.randi_range(0,3),"limit":maximum,"rivals":rivals,"paid":0,"bid":0,"leader":"","clue":clue}
 
 func new_demand():
 	for cat in ["Antika","Elektronik","Alet","Ev eşyası"]:
@@ -602,7 +638,7 @@ func save_game():
 		pickup_yaw = pickup.rotation.y
 	var f = FileAccess.open(SAVE,FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"truck_pos":[pickup_saved.x,pickup_saved.y,pickup_saved.z],"truck_yaw":pickup_yaw,"fuel":fuel,"vehicle_condition":vehicle_condition,"odometer":odometer,"job_day":job_day,"held":carried_item,"shop_stock":shop_stock,"shop_level":shop_level,"sound":sound_enabled}))
+		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"truck_pos":[pickup_saved.x,pickup_saved.y,pickup_saved.z],"truck_yaw":pickup_yaw,"fuel":fuel,"vehicle_condition":vehicle_condition,"odometer":odometer,"job_day":job_day,"held":carried_item,"shop_stock":shop_stock,"shop_level":shop_level,"shop_staff":shop_staff,"payroll_day":payroll_day,"customer_sales_today":customer_sales_today,"customer_visits_today":customer_visits_today,"buyer_history":buyer_history,"sound":sound_enabled}))
 
 func load_game():
 	if not FileAccess.file_exists(SAVE):
@@ -639,6 +675,11 @@ func load_game():
 		carried_item = d.get("held",{})
 		shop_stock = d.get("shop_stock",[])
 		shop_level = int(d.get("shop_level",0))
+		shop_staff = bool(d.get("shop_staff",false))
+		payroll_day = int(d.get("payroll_day",-1))
+		customer_sales_today = int(d.get("customer_sales_today",0))
+		customer_visits_today = int(d.get("customer_visits_today",0))
+		buyer_history = d.get("buyer_history",[])
 		sound_enabled = bool(d.get("sound",true))
 
 func cash_text(v):
@@ -839,11 +880,11 @@ func show_menu():
 	button(content,"Grafik ve ses ayarları",show_settings)
 	button(content,"Oynanış rehberi",show_help)
 	button(content,"Oyundan çık",func(): get_tree().quit())
-	label(content,"EARLY ACCESS  /  v0.4A  •  OPEN ROADS",12)
+	label(content,"EARLY ACCESS  /  v0.4B  •  LIVING TOWN",12)
 
 func show_help():
 	panel_start("help","Saha rehberi","Depo satın al, kutuları aç, yükleme alanına teslim et ve değerinde sat.")
-	label(content,"WASD • Yürü / Shift • Koş / Fare • Bak / E • Etkileşim\nTAB • İhaleler / I • Envanter / M • Pazar / J • İşletme\nG • Harita / N • Yeni gün / F • El feneri / F11 • Tam ekran\nV • Araca bin/in / C • Kamera / Space • Fren\nR • Yükle / L • Yük işlemleri / T • Çekici")
+	label(content,"WASD • Yürü / Shift • Koş / Fare • Bak / E • Etkileşim\nTAB • İhaleler / I • Envanter / M • Pazar / J • İşletme\nG • Harita / N • Yeni gün / F • El feneri / F11 • Tam ekran\nV • Araca bin/in / C • Kamera / Space • Fren\nR • Yükle / L • Yük işlemleri / T • Çekici\nK • Kasaba rehberi / E • Karakterle konuş")
 	button(content,"Ana menü",show_menu)
 
 func show_pause():
@@ -891,12 +932,16 @@ func show_auction(idx):
 	auction_index = idx
 	bid_price = int(max(lot.start,lot.get("bid",0)))
 	bidder_limit = int(lot.limit)
-	bid_log = ["İhale başladı. Üç rakip teklif bekliyor."]
+	bid_log = ["Selim, Derya ve Cem ihalede."]
+	if lot.get("leader","")!="":
+		bid_log.append("Son rakip: "+str(lot.leader))
 	render_auction()
 
 func render_auction():
 	panel_start("auction","Depo %02d  /  %s" % [auction_index+1,ZONES[auction_index]],"Görünür ipucu: "+str(lots[auction_index].get("clue","Karışık eşya"))+". Teklifler gerçek değer garantisi değildir.")
 	label(content,"MEVCUT TEKLİF   "+cash_text(bid_price),29,Color(0.96,0.77,0.44))
+	for r in rival_roster:
+		label(content,r.name+"   /   "+r.role+"   /   "+r.style,15,Color(0.72,0.78,0.77))
 	for entry in bid_log.slice(max(0,bid_log.size()-5)):
 		label(content,entry,16)
 	button(content,"Teklif ver  •  "+cash_text(bid_price),place_bid,cash<bid_price)
@@ -908,7 +953,14 @@ func place_bid():
 	bid_log.append("Sen: "+cash_text(bid_price))
 	var counter = bid_price+250
 	if counter <= bidder_limit:
-		bid_log.append(["Selim","Derya","Cem"][rng.randi_range(0,2)]+": "+cash_text(counter))
+		var lot_now = lots[auction_index]
+		var eligible = []
+		for r in lot_now.get("rivals",[]):
+			if int(r.limit)>=counter:
+				eligible.append(r.name)
+		var name = eligible[rng.randi_range(0,eligible.size()-1)] if not eligible.is_empty() else rival_roster[rng.randi_range(0,2)].name
+		bid_log.append(str(name)+": "+cash_text(counter))
+		lot_now.leader = name
 		bid_price = counter+250
 		lots[auction_index].bid = bid_price
 		save_game()
@@ -1185,35 +1237,52 @@ func make_tree(pos):
 		m.position = pos+Vector3(sin(i*2.5)*0.5,2.4+i*0.40,cos(i*2.5)*0.4)
 
 func make_visitor(pos,shirt,offset):
-	var n = Node3D.new()
-	world.add_child(n)
-	n.position = pos
-	var body = mat(shirt,0.93)
-	var skin = mat(Color(0.65,0.46,0.35),0.9)
-	box(n,Vector3(0,1.13,0),Vector3(0.42,0.55,0.25),body,false)
-	var head = MeshInstance3D.new()
-	var sphere = SphereMesh.new()
-	sphere.radius = 0.145
-	sphere.height = 0.31
-	head.mesh = sphere
-	head.material_override = skin
-	n.add_child(head)
-	head.position.y = 1.62
-	var limbs = []
-	for side in [-1,1]:
-		limbs.append(box(n,Vector3(side*0.115,0.70,0),Vector3(0.16,0.62,0.18),materials.blue,false))
-		limbs.append(box(n,Vector3(side*0.29,1.12,0),Vector3(0.13,0.5,0.15),body,false))
-	visitors.append({"node":n,"base":pos,"offset":offset,"limbs":limbs})
+	# Legacy spawn calls are mapped to persistent, named pedestrian roles.
+	var names = ["Selim","Derya","Cem","Murat"]
+	var roles = ["rival","rival","rival","worker"]
+	var idx = visitors.size()
+	var name = names[idx%4]
+	var route = [pos,pos+Vector3(2.5,0,0),pos+Vector3(2.5,0,2.0),pos+Vector3(0,0,2.0)]
+	spawn_person(name,roles[idx%4],route,idx,shirt)
 
-func animate_visitors(_delta):
-	var t = Time.get_ticks_msec()*0.001
-	for visitor in visitors:
-		var phase = t*0.33+visitor.offset
-		var n = visitor.node
-		n.position = visitor.base+Vector3(sin(phase)*2.4,0,cos(phase)*1.1)
-		n.rotation.y = atan2(cos(phase)*2.4,-sin(phase)*1.1)
-		for j in range(visitor.limbs.size()):
-			visitor.limbs[j].rotation.x = sin(t*5.0+float(j%2)*PI+float(j/2)*PI)*0.19
+func animate_visitors(delta,allow_sales=true):
+	people_clock += delta
+	for idx in range(visitors.size()):
+		var p = visitors[idx]
+		var n = p.node
+		var role = p.role
+		if role=="staff":
+			n.visible = shop_staff and shop_level>0
+		elif role=="customer":
+			n.visible = shop_level>0
+		if not n.visible:
+			continue
+		var destination = p.route[int(p.step)]
+		var dist = n.position.distance_to(destination)
+		var moving = false
+		if p.wait>0:
+			p.wait = max(0.0,p.wait-delta)
+			if p.wait<=0:
+				p.step = (int(p.step)+1)%p.route.size()
+		elif dist>0.17:
+			var direction = (destination-n.position).normalized()
+			# Yield to player's truck rather than walk through it.
+			if is_instance_valid(pickup) and n.position.distance_to(pickup.position)<2.5:
+				p.wait = 0.65
+			else:
+				n.position += direction*min(dist,float(p.speed)*delta)
+				n.rotation.y = lerp_angle(n.rotation.y,atan2(-direction.x,-direction.z),min(1.0,delta*8.0))
+				moving = true
+		else:
+			p.wait = 3.5 if role!="customer" else 5.5
+			if role=="customer" and int(p.step)==1 and allow_sales and shop_level>0:
+				customer_visits_today += 1
+				customer_purchase(p.name,p.favorite,float(p.budget))
+		set_person_animation(p,moving)
+		if p.anim==null:
+			for k in range(p.limbs.size()):
+				p.limbs[k].rotation.x = sin(people_clock*5.5+float(k%2)*PI+float(k/2)*PI)*0.36 if moving else 0.0
+
 
 func expand_world():
 	box(world,Vector3(0,0.012,25),Vector3(92,0.025,23),materials.asphalt,false)
@@ -1343,6 +1412,7 @@ func show_business():
 		button(content,"%s  %d/3  •  %s" % [opt[1],lv,cash_text(cost)],func(): buy_upgrade(k,cost),lv>=3 or cash<cost)
 	label(content,"Nakliye bekleyen eşya: %d" % cargo.size(),18)
 	button(content,"Dükkân yatırımı",show_shop)
+	button(content,"Personel ve müşteri kayıtları",show_people)
 	button(content,"Geri dön",close_panel)
 
 func buy_upgrade(k,cost):
@@ -1371,6 +1441,8 @@ func advance_day():
 	day += 1
 	day_time = 8.0
 	settle_shop_day()
+	customer_sales_today = 0
+	customer_visits_today = 0
 	generate_lots()
 	player.position = Vector3(0,0.05,7.5)
 	player.velocity = Vector3.ZERO
@@ -1457,7 +1529,8 @@ func detail_world():
 		box(world,Vector3(-43+i*7.5,0.035,37),Vector3(3.8,0.05,0.12),materials.white,false)
 
 func show_shop():
-	panel_start("shop","EMPIRE MAĞAZA","Ürünlerini raflara yerleştir. Yeni gün başladığında müşteriler talebe göre alışveriş yapar.")
+	panel_start("shop","EMPIRE MAĞAZA","Müşteriler gün içinde rafları inceler; fiyat ve talebe göre alışveriş yapar.")
+	label(content,"Bugün: %d ziyaret • %d satış" % [customer_visits_today,customer_sales_today],19)
 	if shop_level==0:
 		label(content,"Kiralık dükkân • 7.500 TL açılış maliyeti",25,Color(0.94,0.78,0.46))
 		button(content,"Dükkânı aç",func(): buy_shop(7500),cash<7500)
@@ -1469,11 +1542,14 @@ func show_shop():
 			var row = HBoxContainer.new()
 			content.add_child(row)
 			label(row,item.name+"  •  "+cash_text(item.get("ask",sale_value(item))),17)
+			button(row,"− %10",func(): change_ask(idx,0.9))
+			button(row,"+ %10",func(): change_ask(idx,1.1))
 			button(row,"Geri al",func(): unstock(idx))
 		if shop_level<3:
 			var cost = shop_level*6500
 			button(content,"Mağazayı genişlet  •  "+cash_text(cost),func(): buy_shop(cost),cash<cost)
 		button(content,"Envanterden raflara ekle",show_inventory)
+		button(content,"Çalışan yönetimi",show_staff)
 	button(content,"Sahaya dön",close_panel)
 
 func buy_shop(cost):
@@ -1524,23 +1600,18 @@ func refresh_shop():
 		shop_visuals.append(n)
 
 func settle_shop_day():
-	var kept = []
-	var earned = 0
-	for item in shop_stock:
-		var chance = clamp(0.38*float(demand.get(category(item),1.0))+shop_level*0.08,0.1,0.85)
-		if rng.randf()<chance:
-			var amount = int(item.get("ask",sale_value(item)))
-			cash += amount
-			revenue += amount
-			earned += amount
-			sold += 1
-			reputation += 1
-		else:
-			kept.append(item)
-	shop_stock = kept
+	# Live shoppers already paid during the day. Only a single employee-assisted
+	# closing sale is simulated; no duplicate sale of a removed product.
+	if shop_staff and payroll_day!=day:
+		var wage = min(cash,450)
+		cash -= wage
+		expenses += wage
+		payroll_day = day
+		if wage<450:
+			shop_staff = false
+		elif not shop_stock.is_empty():
+			customer_purchase("Kapanış müşterisi",category(shop_stock[0]),1.0)
 	refresh_shop()
-	if earned>0:
-		toast("Mağaza satışları: "+cash_text(earned))
 
 class DistrictMap extends Control:
 	var game
@@ -1998,3 +2069,270 @@ func return_to_menu():
 	save_game()
 	started = false
 	show_menu()
+
+func load_npc_profiles():
+	var path = "res://data/people.json"
+	if not OS.has_feature("editor"):
+		var external = OS.get_executable_path().get_base_dir().path_join("Data/people.json")
+		if FileAccess.file_exists(external):
+			path = external
+	if FileAccess.file_exists(path):
+		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if d is Dictionary:
+			npc_profiles = d
+
+func person_mesh(parent,variant,shirt):
+	var options = ["casual","hiker","casual","hiker"]
+	var id = options[variant%options.size()]
+	var path = "res://assets/people/"+id+".glb"
+	if not ResourceLoader.exists(path):
+		path = "res://assets/people/fallback.glb"
+	if ResourceLoader.exists(path):
+		if not npc_asset_cache.has(path):
+			npc_asset_cache[path] = load(path)
+		var packed = npc_asset_cache[path]
+		if packed is PackedScene:
+			var model = packed.instantiate()
+			parent.add_child(model)
+			var bounds = AABB()
+			var first = true
+			for child in model.find_children("*","MeshInstance3D",true,false):
+				var b = model.global_transform.affine_inverse()*child.global_transform*child.get_aabb()
+				bounds = b if first else bounds.merge(b)
+				first = false
+			if not first and bounds.size.y>0.1:
+				var scale_factor = 1.75/bounds.size.y
+				model.scale = Vector3.ONE*scale_factor
+				model.position = -Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)*scale_factor
+			# glTF convention: front +Z; the route controller uses -Z.
+			model.rotation.y = PI
+			var players = model.find_children("*","AnimationPlayer",true,false)
+			var ap = players[0] if not players.is_empty() else null
+			var walk = ""
+			var idle = ""
+			if ap:
+				for clip in ap.get_animation_list():
+					var key = str(clip).to_lower()
+					if "walk" in key and walk=="":
+						walk = str(clip)
+					if "idle" in key and idle=="":
+						idle = str(clip)
+				if walk=="" and not ap.get_animation_list().is_empty():
+					walk = str(ap.get_animation_list()[0])
+				for clip in [walk,idle]:
+					if clip!="":
+						ap.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+				npc_animation_count += 1
+			npc_model_count += 1
+			return {"anim":ap,"walk":walk,"idle":idle,"limbs":[]}
+	# Rounded fallback geometry when a licensed imported character is unavailable.
+	var body_mat = mat(shirt,0.92)
+	var skin = mat(Color(0.61,0.43,0.31),0.92)
+	var pants = materials.blue
+	body_part(parent,Vector3(0,1.19,0),Vector3(0.45,0.62,0.27),body_mat)
+	body_part(parent,Vector3(0,1.65,0),Vector3(0.23,0.29,0.25),skin)
+	body_part(parent,Vector3(0,1.76,-0.015),Vector3(0.24,0.10,0.24),materials.frame)
+	var limbs = []
+	for side in [-1,1]:
+		var leg = Node3D.new()
+		parent.add_child(leg)
+		leg.position = Vector3(side*0.12,0.9,0)
+		body_part(leg,Vector3(0,-0.32,0),Vector3(0.17,0.65,0.18),pants)
+		box(leg,Vector3(0,-0.78,-0.045),Vector3(0.17,0.12,0.27),materials.rubber,false)
+		limbs.append(leg)
+		var arm = Node3D.new()
+		parent.add_child(arm)
+		arm.position = Vector3(side*0.27,1.43,0)
+		body_part(arm,Vector3(0,-0.25,0),Vector3(0.13,0.49,0.14),body_mat)
+		body_part(arm,Vector3(0,-0.51,0),Vector3(0.115,0.13,0.115),skin)
+		limbs.append(arm)
+	return {"anim":null,"walk":"","idle":"","limbs":limbs}
+
+func body_part(parent,pos,sz,material):
+	var mesh = MeshInstance3D.new()
+	var sphere = SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	mesh.mesh = sphere
+	mesh.material_override = material
+	parent.add_child(mesh)
+	mesh.position = pos
+	mesh.scale = sz
+	return mesh
+
+func spawn_person(name,role,route,variant,shirt,favorite="Ev eşyası",budget=1.0):
+	var n = StaticBody3D.new()
+	world.add_child(n)
+	n.position = route[0]
+	n.collision_layer = 2
+	n.collision_mask = 0
+	n.set_meta("kind","npc")
+	n.set_meta("person",visitors.size())
+	n.set_meta("label",name+" / "+role_title(role)+" • KONUŞ")
+	var col = CollisionShape3D.new()
+	var cap = CapsuleShape3D.new()
+	cap.radius = 0.30
+	cap.height = 1.75
+	col.shape = cap
+	col.position.y = 0.88
+	n.add_child(col)
+	var mesh = person_mesh(n,variant,shirt)
+	var badge = sign3d(n,name+"  •  "+role_title(role),Vector3(0,2.0,0),0.16)
+	badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	badge.visibility_range_end = 12.0
+	var person = {"node":n,"name":name,"role":role,"route":route,"step":1%route.size(),"wait":float(variant%3),"speed":1.15+float(variant%3)*0.15,"anim":mesh.anim,"walk":mesh.walk,"idle":mesh.idle,"limbs":mesh.limbs,"last_anim":"","favorite":favorite,"budget":budget}
+	if role=="staff" or role=="customer":
+		n.visible = false
+	visitors.append(person)
+
+func role_title(role):
+	match role:
+		"rival": return "Alıcı"
+		"worker": return "Görevli"
+		"customer": return "Müşteri"
+		"staff": return "Çalışan"
+		_: return "Kasaba sakini"
+
+func set_person_animation(p,moving):
+	if not is_instance_valid(p.anim):
+		return
+	var desired = p.walk if moving else p.idle
+	if desired=="":
+		if p.walk!="" and p.last_anim!="paused":
+			p.anim.play(p.walk)
+			p.anim.advance(0.0)
+			p.anim.pause()
+			p.last_anim = "paused"
+		return
+	if p.last_anim!=desired:
+		p.anim.play(desired,0.18)
+		p.last_anim = desired
+	p.anim.speed_scale = 0.90 if moving else 1.0
+
+func populate_town():
+	# Authored paths avoid buildings and drive lanes. No global navmesh yet.
+	var colors = [Color(0.20,0.33,0.42),Color(0.47,0.26,0.21),Color(0.34,0.40,0.25),Color(0.34,0.27,0.36)]
+	spawn_person("Ayşe","worker",[Vector3(32,0,0),Vector3(35,0,0),Vector3(38,0,0)],4,colors[0])
+	spawn_person("Kaan","worker",[Vector3(-39,0,11),Vector3(-34,0,11),Vector3(-32,0,13)],5,colors[1])
+	spawn_person("Ece","resident",[Vector3(79,0,49),Vector3(79,0,64),Vector3(79,0,82)],6,colors[2])
+	spawn_person("Onur","resident",[Vector3(-79,0,-78),Vector3(-79,0,-48),Vector3(-79,0,-24)],7,colors[3])
+	spawn_person("Deniz","resident",[Vector3(89,0,-54),Vector3(113,0,-54),Vector3(120,0,-54)],8,colors[0])
+	spawn_person("Zeynep","resident",[Vector3(-115,0,80),Vector3(-92,0,80),Vector3(-78,0,80)],9,colors[1])
+	# Shop routes begin outside and stop at the customer side of the counter.
+	spawn_person("Buse","customer",[Vector3(31,0,-10),Vector3(32,0,-15.5),Vector3(34,0,-11)],10,colors[2],"Antika",1.18)
+	spawn_person("Emre","customer",[Vector3(39,0,-10),Vector3(38,0,-15.4),Vector3(37,0,-10)],11,colors[3],"Elektronik",1.12)
+	spawn_person("Fatih","customer",[Vector3(34,0,-8.8),Vector3(35,0,-15.4),Vector3(33,0,-9.5)],12,colors[0],"Alet",1.04)
+	spawn_person("Elif","customer",[Vector3(41,0,-10),Vector3(39,0,-14.6),Vector3(40,0,-10)],13,colors[1],"Ev eşyası",1.08)
+	spawn_person("Aslı","staff",[Vector3(34,0,-17),Vector3(36,0,-17),Vector3(35,0,-17.4)],14,colors[2])
+	print("NPC_ASSETS imported=",npc_model_count," animated=",npc_animation_count," total=",visitors.size())
+
+func customer_purchase(name,favorite,budget):
+	if shop_level==0 or shop_stock.is_empty():
+		return false
+	var choices = []
+	for i in range(shop_stock.size()):
+		if category(shop_stock[i])==favorite:
+			choices.append(i)
+	if choices.is_empty():
+		for i in range(shop_stock.size()):
+			choices.append(i)
+	var idx = choices[rng.randi_range(0,choices.size()-1)]
+	var item = shop_stock[idx]
+	var fair = max(1,sale_value(item))
+	var ask = int(item.get("ask",fair))
+	var ratio = float(ask)/float(fair)
+	var chance = clamp(0.68*budget-ratio*0.36+shop_level*0.06+(0.12 if shop_staff else 0.0),0.0,0.90)
+	if ratio>budget*1.55 or rng.randf()>chance:
+		return false
+	cash += ask
+	revenue += ask
+	sold += 1
+	reputation += 1
+	customer_sales_today += 1
+	last_customer_name = name
+	buyer_history.push_front({"day":day,"name":name,"item":item.name,"amount":ask})
+	if buyer_history.size()>30:
+		buyer_history.pop_back()
+	shop_stock.remove_at(idx)
+	refresh_shop()
+	save_game()
+	refresh_hud()
+	toast(name+" mağazadan "+item.name+" aldı • "+cash_text(ask))
+	return true
+
+func change_ask(idx,factor):
+	if idx>=shop_stock.size():
+		return
+	var item = shop_stock[idx]
+	item.ask = clamp(int(float(item.get("ask",sale_value(item)))*factor),max(1,int(sale_value(item)*0.4)),max(1,int(sale_value(item)*3.0)))
+	save_game()
+	show_shop()
+
+func talk_to_person(idx):
+	if idx<0 or idx>=visitors.size():
+		return
+	var p = visitors[idx]
+	active_customer = idx
+	var n = p.node
+	var target_pos = player.global_position
+	target_pos.y = n.position.y
+	if n.position.distance_to(target_pos)>0.1:
+		n.look_at(target_pos,Vector3.UP)
+	p.wait = 6.0
+	var defaults = {"rival":"İhale fiyatları hızla değişiyor. Ben kendi alanımdaki ürünleri takip ediyorum.","worker":"Depolar, çarşı ve servis haritada işaretli. İşin düşerse uğra.","resident":"Kasabada işler sabah erken başlar.","customer":"Raflarda ilgimi çeken bir ürün var mı diye bakıyorum.","staff":"Mağazadaki müşterilere yardımcı oluyorum."}
+	var lines = npc_profiles.get(p.role,[])
+	var dialogue = defaults.get(p.role,"Merhaba.")
+	if lines is Array and not lines.is_empty():
+		dialogue = str(lines[rng.randi_range(0,lines.size()-1)])
+	panel_start("talk",p.name+"  /  "+role_title(p.role),dialogue)
+	if p.role=="rival":
+		for r in rival_roster:
+			if r.name==p.name:
+				label(content,"Uzmanlık: "+r.fav+" • Teklif tarzı: "+r.style,19)
+		button(content,"Bugünün ihaleleri",show_auctions)
+	elif p.role=="customer":
+		label(content,"İlgilendiği kategori: "+p.favorite,19)
+		if shop_level>0:
+			button(content,"Rafları göster",show_shop)
+	elif p.role=="staff":
+		button(content,"Personel yönetimi",show_staff)
+	elif p.role=="worker":
+		button(content,"Kasaba haritası",show_map)
+	button(content,"Görüşürüz",close_panel)
+
+func show_staff():
+	panel_start("staff","MAĞAZA PERSONELİ","Aslı • Satış danışmanı • 450 TL/gün. Satış olasılığını artırır.")
+	if shop_level==0:
+		label(content,"Önce mağazanı aç.")
+	elif shop_staff:
+		label(content,"Aslı çalışıyor. Gün sonu maaşı kasadan ödenir.",20)
+		button(content,"İşten çıkar",func(): shop_staff=false; save_game(); show_staff())
+	else:
+		button(content,"Aslı’yı işe al • 450 TL/gün",func(): hire_staff(),cash<450)
+	button(content,"Mağazaya dön",show_shop)
+
+func hire_staff():
+	if shop_level>0 and cash>=450 and not shop_staff:
+		shop_staff = true
+		save_game()
+	show_staff()
+
+func show_people():
+	panel_start("people","KASABA / İNSANLAR","Rakipler, görevliler ve müşteriler. Karaktere yaklaş ve E ile konuş.")
+	label(content,"Bugün %d ziyaret • %d mağaza satışı" % [customer_visits_today,customer_sales_today],22)
+	for p in visitors:
+		label(content,p.name+"  •  "+role_title(p.role),16)
+	button(content,"Personel yönetimi",show_staff)
+	button(content,"Müşteri satış geçmişi",show_buyer_history)
+	button(content,"Geri",close_panel)
+
+func show_buyer_history():
+	panel_start("buyer_history","MÜŞTERİ SATIŞLARI","Son 30 mağaza satışı.")
+	if buyer_history.is_empty():
+		label(content,"Henüz müşteri satışı yok.")
+	for h in buyer_history:
+		label(content,"Gün %d  •  %s  •  %s  •  %s" % [int(h.day),h.name,h.item,cash_text(h.amount)],18)
+	button(content,"Kasaba rehberi",show_people)
+	button(content,"Geri",close_panel)

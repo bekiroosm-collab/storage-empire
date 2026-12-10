@@ -1,10 +1,6 @@
-# STORAGE EMPIRE
-Windows için Godot 4 birinci şahıs depo açık artırma simülasyonu — v0.4A Open Roads.
-
-## Oynama
-GitHub Actions > Windows Build > son başarılı çalıştırma > Storage-Empire-Windows ZIP.
-Arşivi çıkar, StorageEmpire.exe çalıştır. Unity/Godot editörü gerekmez.
-
-WASD, fare, E, TAB, I, M, N, F, ESC, F11. G: harita, R: nakliye aracına yakınken yükle, Q: mağaza, J: işletme.
-Kariyer yerel user://career.json dosyasına yazılır.
-Eşya taşıma, raflara ürün koyma, mağaza satışları, ekspertiz ve pazarlık bulunur. Sürülebilir pickup, 360 × 360 m kasaba, yakıt, hasar, servis, araç kasası ve teslimat görevi vardır. V: bin/in, C: kamera, Space: fren, L: yük menüsü, T: çekici. Karakter ve bina modellerinin bir bölümü hâlâ prosedürel; gelişmiş NPC animasyonları ve seslendirme henüz yok. Görsellerin bir bölümü prosedürel, model/kaplama indirme adımı başarıyla çalışırsa Poly Haven CC0 varlıkları kullanılır. Powered by Poly Haven. Godot Engine MIT.
+# STORAGE EMPIRE — v0.4B Living Town
+Windows 64-bit / Godot 4.4.1.
+ZIP dosyasının tamamını çıkar. Storage Empire klasöründeki StorageEmpire.exe'yi aç. StorageEmpire.pck zorunlu oyun verisi; EXE ile aynı yerde kalmalıdır. Data/people.json karakter konuşmalarını içerir; Licenses kaynak lisanslarıdır. Kurulum gerekmez.
+Kariyer: %APPDATA%/Godot/app_userdata/Storage Empire/career.json (eski kayıtla uyumlu).
+WASD/fare: yürü, E: etkileşim/konuş, Shift: koş, TAB: ihaleler, I: envanter, M: pazar, Q: mağaza, J: işletme, K: kasaba rehberi, G: harita, N: yeni gün, V: araca bin/in, C: kamera, Space: fren, R: yükle, L: yük, T: çekici, F: fener, F11: tam ekran.
+Müşteriler mağaza açıkken gün içinde rafları ziyaret eder ve fiyat/talebe bağlı alışveriş yapar. Personel ve günlük maaş sistemi var. Karakterler hazır rotalarda yürür; tam navmesh/konuşma seslendirmesi henüz yok. Bazı model indirmeleri başarısız olursa yedek modeller kullanılır. Araç fiziği arcade simülasyonudur.

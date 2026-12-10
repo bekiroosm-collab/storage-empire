@@ -1,0 +1,26 @@
+{
+  "rival": [
+    "Her deponun fiyatı aynı değil; ben bildiğim ürüne yatırım yaparım.",
+    "İhalede acele etme, bütçeni kontrol et.",
+    "Bu kasabada iyi mallar bazen hiç beklemediğin yerden çıkar."
+  ],
+  "worker": [
+    "Yükleme noktasına aracını getir; kasayı boşaltmadan yeni yük alma.",
+    "Çarşı, benzinlik ve servis haritada işaretli.",
+    "Gün sonunda giderlerini kontrol etmeyi unutma."
+  ],
+  "resident": [
+    "Günaydın! Depo sahasında bugün işler hareketli.",
+    "Çarşıda ikinci el ürünlere talep arttı.",
+    "Kolay gelsin, iyi ticaretler!"
+  ],
+  "customer": [
+    "Fiyat uygunsa bugün alışveriş yapabilirim.",
+    "Raflarda aradığım kategoriyi görmek isterim.",
+    "Ürünün kondisyonu da fiyatı kadar önemli."
+  ],
+  "staff": [
+    "Rafları kontrol ediyorum, müşterilerle ilgileniyorum.",
+    "Bugün fiyatları dengede tutarsak satış yapabiliriz."
+  ]
+}

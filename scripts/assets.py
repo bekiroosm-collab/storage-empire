@@ -82,3 +82,28 @@ with ThreadPoolExecutor(max_workers=8) as pool:
     for task in tasks:
         try: task.result()
         except Exception as e: print("Optional asset error",e,flush=True)
+
+# Rigged CC0 civilian characters. Validate binary glTF and report actual animation names.
+def human(alias,url):
+    p=root/"people"/(alias+".glb")
+    try:
+        download(url,p)
+        import struct
+        with p.open("rb") as f:
+            head=f.read(12)
+            if head[:4]!=b"glTF": raise ValueError("not GLB")
+            length,kind=struct.unpack("<II",f.read(8))
+            if kind!=0x4E4F534A: raise ValueError("no JSON chunk")
+            data=json.loads(f.read(length))
+        names=[a.get("name","animation") for a in data.get("animations",[])]
+        if not data.get("skins") or not names: raise ValueError("not animated/skinned")
+        print("HUMAN OK",alias,p.stat().st_size,names,flush=True)
+    except Exception as e:
+        p.unlink(missing_ok=True)
+        print("HUMAN unavailable",alias,e,flush=True)
+with ThreadPoolExecutor(max_workers=3) as pool:
+    tasks=[
+        pool.submit(human,"casual","https://tevy.dev/models/casual-walker/v1/lod0.glb"),
+        pool.submit(human,"hiker","https://tevy.dev/models/hiker/v1/lod0.glb"),
+        pool.submit(human,"fallback","https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CesiumMan/glTF-Binary/CesiumMan.glb")]
+    for task in tasks: task.result()

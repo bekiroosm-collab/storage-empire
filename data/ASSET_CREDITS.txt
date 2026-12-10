@@ -1,0 +1,6 @@
+Storage Empire — Third-party asset credits
+Poly Haven: CC0 1.0 models, textures and HDRI, https://polyhaven.com/ and https://creativecommons.org/publicdomain/zero/1.0/
+Tevy Casual Walker and Hiker: CC0 1.0, https://tevy.dev/models/casual-walker and https://tevy.dev/models/hiker (when downloaded successfully).
+Cesium Man: Cesium / Khronos glTF Sample Assets, CC BY 4.0 with trademark limitations, https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan ; changes: scale, placement and animation playback in game; see bundled license file and https://creativecommons.org/licenses/by/4.0/.
+Godot Engine: MIT, see Godot_LICENSE.txt.
+Procedural geometry, gameplay code and dialogues created for Storage Empire.

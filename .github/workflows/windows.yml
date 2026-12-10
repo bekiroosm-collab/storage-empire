@@ -39,10 +39,16 @@ jobs:
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/career.log; then exit 1; fi
       - name: Export Windows EXE
         run: |
-          mkdir -p build
-          godot --headless --path . --export-release "Windows Desktop" build/StorageEmpire.exe
-          test -s build/StorageEmpire.exe
-          cp README.md build/README.txt
+          mkdir -p "build/Storage Empire/Data" "build/Storage Empire/Licenses"
+          godot --headless --path . --export-release "Windows Desktop" "build/Storage Empire/StorageEmpire.exe"
+          test -s "build/Storage Empire/StorageEmpire.exe"
+          test -s "build/Storage Empire/StorageEmpire.pck"
+          cp README.md "build/Storage Empire/README.txt"
+          cp data/people.json "build/Storage Empire/Data/people.json"
+          cp data/ASSET_CREDITS.txt "build/Storage Empire/Licenses/ASSET_CREDITS.txt"
+          curl -fL --retry 2 https://raw.githubusercontent.com/godotengine/godot/4.4.1-stable/LICENSE.txt -o "build/Storage Empire/Licenses/Godot_LICENSE.txt"
+          curl -fL --retry 2 https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CesiumMan/LICENSE.md -o "build/Storage Empire/Licenses/CesiumMan_LICENSE.md"
+          du -h "build/Storage Empire/"*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Storage-Empire-Windows
