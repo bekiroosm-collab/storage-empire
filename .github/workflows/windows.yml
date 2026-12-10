@@ -1,0 +1,44 @@
+name: Windows Build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Download Godot 4.4.1 and Windows template
+        run: |
+          set -eux
+          BASE=https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable
+          curl -fL --retry 3 "$BASE/Godot_v4.4.1-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.4.1-stable_linux.x86_64
+          sudo ln -s /tmp/godot/Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
+          curl -fL --retry 3 "$BASE/Godot_v4.4.1-stable_export_templates.tpz" -o /tmp/templates.zip
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.4.1.stable"
+          unzip -j /tmp/templates.zip templates/windows_release_x86_64.exe templates/version.txt -d "$HOME/.local/share/godot/export_templates/4.4.1.stable"
+      - name: Fetch optional CC0 PBR textures and props
+        run: python3 scripts/assets.py
+      - name: Import and validate project
+        run: |
+          set -o pipefail
+          godot --headless --editor --path . --import 2>&1 | tee /tmp/import.log
+          if grep -E 'SCRIPT ERROR|Parse Error' /tmp/import.log; then exit 1; fi
+          godot --headless --path . --quit-after 90 2>&1 | tee /tmp/test.log
+          if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
+      - name: Export Windows EXE
+        run: |
+          mkdir -p build
+          godot --headless --path . --export-release "Windows Desktop" build/StorageEmpire.exe
+          test -s build/StorageEmpire.exe
+          cp README.md build/README.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Storage-Empire-Windows
+          path: build/
+          if-no-files-found: error
