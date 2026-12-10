@@ -12,6 +12,7 @@ func run():
 	g.close_panel()
 	g.cash = 100000
 	assert(g.visitors.size()>=15)
+	assert(g.npc_model_count>=15 and g.npc_animation_count>=15)
 	g.animate_visitors(0.1,false)
 	g.talk_to_person(0)
 	assert(g.overlay=="talk")

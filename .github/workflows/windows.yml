@@ -24,6 +24,12 @@ jobs:
           unzip -j /tmp/templates.zip templates/windows_release_x86_64.exe templates/version.txt -d "$HOME/.local/share/godot/export_templates/4.4.1.stable"
       - name: Fetch optional CC0 PBR textures and props
         run: python3 scripts/assets.py
+      - name: Convert rigged characters to Godot compatible glTF
+        run: |
+          mkdir -p /tmp/character-tools
+          npm install --prefix /tmp/character-tools --no-audit --no-fund @gltf-transform/core@4.2.1 @gltf-transform/extensions@4.2.1 @gltf-transform/functions@4.2.1 meshoptimizer@0.24.0
+          cp scripts/convert_people.mjs /tmp/character-tools/convert_people.mjs
+          node /tmp/character-tools/convert_people.mjs "$PWD/assets/people"
       - name: Import and validate project
         run: |
           set -o pipefail

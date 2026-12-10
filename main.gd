@@ -1255,6 +1255,7 @@ func animate_visitors(delta,allow_sales=true):
 			n.visible = shop_staff and shop_level>0
 		elif role=="customer":
 			n.visible = shop_level>0
+		n.collision_layer = 2 if n.visible else 0
 		if not n.visible:
 			continue
 		var destination = p.route[int(p.step)]
@@ -2091,6 +2092,8 @@ func person_mesh(parent,variant,shirt):
 		if not npc_asset_cache.has(path):
 			npc_asset_cache[path] = load(path)
 		var packed = npc_asset_cache[path]
+		if not packed is PackedScene and path!="res://assets/people/fallback.glb" and ResourceLoader.exists("res://assets/people/fallback.glb"):
+			packed = load("res://assets/people/fallback.glb")
 		if packed is PackedScene:
 			var model = packed.instantiate()
 			parent.add_child(model)
@@ -2185,6 +2188,7 @@ func spawn_person(name,role,route,variant,shirt,favorite="Ev eşyası",budget=1.
 	var person = {"node":n,"name":name,"role":role,"route":route,"step":1%route.size(),"wait":float(variant%3),"speed":1.15+float(variant%3)*0.15,"anim":mesh.anim,"walk":mesh.walk,"idle":mesh.idle,"limbs":mesh.limbs,"last_anim":"","favorite":favorite,"budget":budget}
 	if role=="staff" or role=="customer":
 		n.visible = false
+		n.collision_layer = 0
 	visitors.append(person)
 
 func role_title(role):
