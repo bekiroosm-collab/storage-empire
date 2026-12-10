@@ -1,36 +1,48 @@
-import json, pathlib, urllib.request, shutil, sys
+import json, pathlib, urllib.request, shutil, urllib.parse
 root=pathlib.Path("assets")
 root.mkdir(exist_ok=True)
-def get(url):
-    req=urllib.request.Request(url,headers={"User-Agent":"StorageEmpireAssetBuild/0.1"})
-    return urllib.request.urlopen(req,timeout=45)
+bases=["https://dl.polyhaven.org/file/ph-assets","https://dl.polyhaven.org/file/ph-assets"]
 def download(url,path):
+    req=urllib.request.Request(url,headers={"User-Agent":"StorageEmpireAssetBuild/0.1"})
     path.parent.mkdir(parents=True,exist_ok=True)
-    with get(url) as src, path.open("wb") as out: shutil.copyfileobj(src,out)
-def api(name):
-    with get("https://api.polyhaven.com/files/"+name) as f: return json.load(f)
+    with urllib.request.urlopen(req,timeout=35) as src, path.open("wb") as out: shutil.copyfileobj(src,out)
+def try_download(urls,path):
+    errors=[]
+    for url in urls:
+        try:
+            download(url,path)
+            if path.stat().st_size<100: raise ValueError("empty file")
+            return url
+        except Exception as e:
+            errors.append(str(e))
+            path.unlink(missing_ok=True)
+    raise RuntimeError("; ".join(errors))
+base=bases[0]
 for key,name in [("floor","concrete_floor_02"),("wall","concrete_brick_wall_001"),("metal","corrugated_iron_02")]:
+    for label,typ in [("diff","diff"),("nor","nor_gl")]:
+        try:
+            urls=[f"{base}/Textures/jpg/{res}/{name}/{name}_{typ}_{res}.jpg" for res in ["2k","1k","4k"]]
+            try_download(urls,root/(key+"_"+label+".jpg"))
+            print("Texture",key,label,flush=True)
+        except Exception as e: print("Optional texture unavailable",name,typ,e,flush=True)
+for name in ["cardboard_box_01","wooden_crate_02","wooden_chair_01","television_01"]:
     try:
-        a=api(name)
-        for label,typ in [("diff","diff"),("nor","nor_gl")]:
-            d=a[typ]["1k"]
-            fmt=d.get("jpg") or d.get("png")
-            if fmt and fmt.get("url"):
-                download(fmt["url"],root/(key+"_"+label+".jpg"))
-                print("Texture",key,label,flush=True)
-    except Exception as e: print("Optional texture unavailable",name,e,flush=True)
-for name in ["cardboard_box_01","wooden_crate_02"]:
-    try:
-        a=api(name)["gltf"]["1k"]["gltf"]
         dest=root/name/(name+".gltf")
-        download(a["url"],dest)
+        urls=[f"{base}/Models/gltf/{res}/{name}/{name}_{res}.gltf" for res in ["1k","2k","4k"]]
+        modelurl=try_download(urls,dest)
+        res=modelurl.split("/gltf/")[1].split("/")[0]
         gltf=json.loads(dest.read_text())
-        from urllib.parse import urljoin
         for section in ["buffers","images"]:
             for item in gltf.get(section,[]):
                 uri=item.get("uri","")
-                if uri and not uri.startswith("data:"):
-                    download(urljoin(a["url"],uri),dest.parent/uri)
+                if not uri or uri.startswith("data:"): continue
+                filename=pathlib.Path(urllib.parse.unquote(uri)).name
+                local=dest.parent/urllib.parse.unquote(uri)
+                if not local.resolve().is_relative_to(dest.parent.resolve()): raise ValueError("unsafe asset path")
+                candidates=[urllib.parse.urljoin(modelurl,uri),f"{base}/Models/gltf/{res}/{name}/{filename}"]
+                if section=="images":
+                    candidates += [f"{base}/Models/{ext}/{res}/{name}/{filename}" for ext in ["jpg","png"]]
+                try_download(candidates,local)
         print("Model",name,flush=True)
     except Exception as e:
         print("Optional model unavailable",name,e,flush=True)
