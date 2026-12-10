@@ -2655,3 +2655,13 @@ func update_presentation(delta):
 		subtitle_timer -= delta
 		if subtitle_timer<=0 and is_instance_valid(subtitle_box):
 			subtitle_box.hide()
+
+func show_help():
+	panel_start("help","SAHA REHBERİ","Depo avcılığına başlamak için aşağıdaki kontrolleri kullan.")
+	label(content,"01  /  İHALE VE KEŞİF",19,Color(0.89,0.75,0.49))
+	label(content,"WASD: yürü • Shift: koş • Fare: bak • E: etkileşim / konuş\nTAB: ihaleler • I: envanter • M: pazar • J: işletme")
+	label(content,"02  /  ARAÇ VE NAKLİYE",19,Color(0.89,0.75,0.49))
+	label(content,"V: araca bin / in • C: kamera • Space: fren\nR: yükle • L: yük işlemleri • T: çekici")
+	label(content,"03  /  KASABA VE KARİYER",19,Color(0.89,0.75,0.49))
+	label(content,"G: harita • K: kasaba rehberi • Q: mağaza\nN: yeni gün • F: el feneri • F11: tam ekran")
+	button(content,"Ana menü",show_menu)
