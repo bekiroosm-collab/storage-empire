@@ -77,7 +77,9 @@ def sky():
     print("HDRI unavailable",flush=True)
 tex=[("floor",["concrete_floor_02"],["concrete floor","concrete_floor"]),("wall",["concrete_brick_wall_001","brick_wall_001","brick_wall_002"],["brick wall","brick_wall"]),("metal",["corrugated_iron_02"],["corrugated"])]
 props=[("cardboard_box_01",["cardboard_box_01"],["cardboard"]),("wooden_crate_02",["wooden_crate_02"],["crate"]),("crate",["wooden_crate_02"],["crate"]),("chair",["wooden_chair_01","office_chair"],["chair","armchair"]),("tv",["television_01","tv_01"],["television","tv_"]),("radio",["radio_01"],["radio"]),("tool",["power_drill","toolbox"],["tool","drill"]),("watch",["antique_clock"],["clock","watch"]),("art",["picture_frame"],["picture_frame","vase"]),("book",["books_01","book_01"],["book"]),("tech",["computer_keyboard","laptop"],["computer","keyboard","laptop"]),("camera",["camera_01"],["camera"]),("collect",["antique_vase","ceramic_vase_01"],["vase","guitar"]),("pallet",["wooden_pallet","pallet_01"],["pallet"]),("barrel",["barrel_01","metal_barrel"],["barrel"]),("bench",["wooden_bench","park_bench"],["bench"])]
-with ThreadPoolExecutor(max_workers=8) as pool:
+props += [
+("bike",["bicycle_01","bicycle"],["bicycle","bike"]),("suitcase",["suitcase_01","old_suitcase"],["suitcase","luggage"]),("table",["wooden_table_01","wooden_table"],["wooden_table","desk"]),("toolbox",["toolbox_01","tool_box"],["toolbox","tool_box"]),("speaker",["speaker_01"],["speaker"]),("vacuum",["vacuum_cleaner"],["vacuum"]),("bag",["garbage_bag","duffel_bag"],["bag","sack"]),("lamp",["table_lamp_01","desk_lamp"],["table_lamp","desk_lamp"]),("tote",["plastic_crate_01","plastic_box"],["plastic_crate","plastic_box"]),("typewriter",["typewriter_01"],["typewriter"]),("guitar",["acoustic_guitar_01","guitar_01"],["guitar"]),("mattress",["mattress_01"],["mattress","bed"])]
+with ThreadPoolExecutor(max_workers=12) as pool:
     tasks=[pool.submit(texture,t) for t in tex]+[pool.submit(model,p) for p in props]+[pool.submit(sky)]
     for task in tasks:
         try: task.result()

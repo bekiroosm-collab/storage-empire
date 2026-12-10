@@ -11,7 +11,8 @@ const CATALOG = [
 	["Vintage gitar",3500,14000,"collect"], ["Gümüş takımı",1800,8000,"collect"], ["Dikiş makinesi",800,2800,"tool"], ["Kompresör",1800,6200,"tool"],
 	["Porselen vazo",450,2200,"art"], ["Antika saat",3500,17000,"watch"], ["Plak koleksiyonu",700,5500,"book"], ["Altın yüzük",6500,24000,"watch"],
 	["Projeksiyon",1100,4500,"tech"], ["Spor ekipmanı",450,1900,"tool"], ["Kamp malzemesi",300,1700,"crate"], ["Tasarımcı koltuğu",2100,9000,"chair"],
-	["Fotoğraf lensi",2300,9000,"camera"], ["Plak çalar",900,4500,"radio"]
+	["Fotoğraf lensi",2300,9000,"camera"], ["Plak çalar",900,4500,"radio"],
+	["Eski bisiklet",650,2800,"bike"],["Seyahat bavulu",250,950,"suitcase"],["Masif masa",850,3400,"table"],["Çelik takım dolabı",1100,4200,"toolbox"],["Klasik hoparlör",650,3600,"speaker"],["Eski elektrik süpürgesi",300,1300,"vacuum"],["Spor çantası",200,1000,"bag"],["Masa lambası",350,1600,"lamp"],["Kırık ev eşyaları",40,190,"junk"],["Karışık kablolar",60,350,"junk"],["Hurda metal",80,550,"junk"],["Plastik saklama kutusu",90,450,"tote"],["Eski daktilo",1200,5900,"typewriter"],["Müzik enstrümanı",1800,9500,"guitar"]
 ]
 var cash = 15000
 var day = 1
@@ -50,6 +51,10 @@ var torch: SpotLight3D
 var sun: DirectionalLight3D
 var environment: Environment
 var started = false
+var interior_nodes = []
+var layout_positions = {}
+var realism_imports = 0
+const THEMES = ["HOUSEHOLD MOVE","FAMILY STORAGE","ELECTRONICS","CONTRACTOR","VINTAGE COLLECTION","ESTATE CLEARANCE"]
 var menu_music: AudioStreamPlayer
 var town_ambience: AudioStreamPlayer
 var voice_player: AudioStreamPlayer
@@ -183,6 +188,8 @@ func mat(color: Color, rough = 0.85, metal = 0.0, texture_name = "", tiling = 1.
 	m.metallic = metal
 	if texture_name != "":
 		var path = "res://assets/" + texture_name + "_diff.jpg"
+		if not ResourceLoader.exists(path):
+			path = "res://assets/"+texture_name+"_diff.png"
 		if ResourceLoader.exists(path):
 			m.albedo_texture = load(path)
 			m.uv1_triplanar = true
@@ -203,18 +210,24 @@ func make_materials():
 		"metal": mat(Color(0.43,0.49,0.48),0.48,0.72,"metal",0.5),
 		"frame": mat(Color(0.12,0.15,0.16),0.48,0.65),
 		"roof": mat(Color(0.28,0.31,0.30),0.8),
-		"box": mat(Color(0.55,0.36,0.20),0.95),
+		"box": mat(Color(0.96,0.89,0.81),0.95,0.0,"cardboard_real",1.5),
 		"tape": mat(Color(0.77,0.66,0.44),0.7),
 		"wood": mat(Color(0.38,0.24,0.14),0.85),
 		"yellow": mat(Color(0.86,0.57,0.14),0.6),
-		"asphalt": mat(Color(0.22,0.23,0.22),0.98,0.0,"floor",0.35),
+		"asphalt": mat(Color(0.85,0.85,0.82),0.98,0.0,"asphalt_real",0.75),
 		"white": mat(Color(0.9,0.89,0.81),0.7),
 		"glass": mat(Color(0.17,0.29,0.32),0.18,0.32),
 		"grass": mat(Color(0.28,0.34,0.22),0.98),
 		"brick": mat(Color(0.54,0.34,0.25),0.92,0.0,"wall",0.65),
 		"blue": mat(Color(0.16,0.27,0.35),0.72,0.25),
 		"rubber": mat(Color(0.07,0.08,0.09),0.98),
-		"red": mat(Color(0.56,0.13,0.09),0.65,0.25)
+		"red": mat(Color(0.56,0.13,0.09),0.65,0.25),
+		"cream": mat(Color(0.85,0.81,0.68),0.83,0.0,"wall",0.6),
+		"door_blue": mat(Color(0.19,0.34,0.43),0.66,0.34,"metal",0.7),
+		"door_orange": mat(Color(0.76,0.38,0.16),0.69,0.28,"metal",0.7),
+		"rust": mat(Color(0.75,0.65,0.55),0.91,0.12,"rust_real",1.1),
+		"fabric": mat(Color(0.65,0.60,0.55),0.98,0.0,"fabric_real",2.2),
+		"stain": mat(Color(0.15,0.14,0.12),0.98)
 	}
 
 func box(parent: Node3D, pos: Vector3, size: Vector3, material, collision = true):
@@ -300,38 +313,11 @@ func build_world():
 	sun.shadow_enabled = true
 	add_child(sun)
 	box(world,Vector3(0,-0.25,0),Vector3(364,0.5,364),materials.ground)
-	box(world,Vector3(0,0.005,10),Vector3(90,0.03,8),materials.asphalt,false)
+	box(world,Vector3(0,0.009,7),Vector3(100,0.018,18),materials.asphalt,false)
 	for n in range(-9,10):
 		box(world,Vector3(n*4.4,0.03,10),Vector3(2.4,0.03,0.11),materials.white,false)
 	for n in range(UNIT_COUNT):
-		var x = unit_x(n)
-		box(world,Vector3(x,0.02,-6),Vector3(7.8,0.04,10),materials.ground,false)
-		box(world,Vector3(x,2.0,-11),Vector3(8,4,0.32),materials.wall)
-		box(world,Vector3(x-3.95,2,-6),Vector3(0.25,4,10),materials.wall)
-		box(world,Vector3(x+3.95,2,-6),Vector3(0.25,4,10),materials.wall)
-		box(world,Vector3(x,4.06,-6),Vector3(8,0.22,10.2),materials.roof)
-		box(world,Vector3(x,3.65,-1),Vector3(8,0.7,0.38),materials.frame)
-		for side in [-1,1]:
-			box(world,Vector3(x+side*3.65,1.55,-0.94),Vector3(0.52,3.1,0.55),materials.frame)
-			box(world,Vector3(x+side*3.3,0.47,-0.2),Vector3(0.25,0.94,0.25),materials.yellow)
-		sign3d(world,"DEPO  %02d" % (n+1),Vector3(x,3.65,-0.77),0.42)
-		var door = box(world,Vector3(x,1.57,-1),Vector3(6.6,3.12,0.16),materials.metal)
-		door.set_meta("kind","door")
-		door.set_meta("index",n)
-		doors.append(door)
-		for j in range(15):
-			box(door,Vector3(0,-1.45+j*0.205,0.10),Vector3(6.55,0.032,0.05),materials.frame,false)
-		box(door,Vector3(0,-1.19,0.18),Vector3(0.46,0.10,0.16),materials.yellow,false)
-		lamp(Vector3(x,3.75,-6),3.7)
-		lamp(Vector3(x,3.75,-9),2.0)
-		# industrial shelving
-		for shelf in range(2):
-			var sx = x + (-2.8 if shelf == 0 else 2.8)
-			for side in [-1,1]:
-				for end in [-1,1]:
-					box(world,Vector3(sx+side*0.48,1.10,-8+end*1.12),Vector3(0.075,2.2,0.075),materials.frame)
-			for h in [0.28,1.04,1.85]:
-				box(world,Vector3(sx,h,-8),Vector3(1.12,0.07,2.4),materials.metal)
+		build_american_unit(n)
 	# Office, outdoor loading lane and fence
 	box(world,Vector3(34,1.7,-6),Vector3(6,3.4,0.35),materials.wall)
 	box(world,Vector3(34,3.15,-2.8),Vector3(6.5,0.2,6.5),materials.roof)
@@ -352,18 +338,18 @@ func build_world():
 	for n in range(8):
 		box(world,Vector3(-26,1.2,-13+n*4.6),Vector3(0.16,2.4,0.16),materials.frame)
 	for x in [-40.0,40.0]:
-		box(world,Vector3(x,1.1,45),Vector3(26,2.2,0.22),materials.frame)
+		chain_fence(Vector3(x-13,0,45),Vector3(x+13,0,45))
 	for z in [-32.0,25.0]:
-		box(world,Vector3(-54,1.1,z),Vector3(0.22,2.2,26),materials.frame)
-		box(world,Vector3(54,1.1,z),Vector3(0.22,2.2,26),materials.frame)
-	box(world,Vector3(0,1.1,-45),Vector3(110,2.2,0.22),materials.frame)
+		chain_fence(Vector3(-54,0,z-13),Vector3(-54,0,z+13))
+		chain_fence(Vector3(54,0,z-13),Vector3(54,0,z+13))
+	chain_fence(Vector3(-54,0,-45),Vector3(54,0,-45))
 	for side in [-1,1]:
 		box(world,Vector3(side*180,1.1,0),Vector3(0.4,2.2,360),materials.frame)
 		box(world,Vector3(0,1.1,side*180),Vector3(360,2.2,0.4),materials.frame)
-	sign3d(world,"STORAGE EMPIRE",Vector3(0,5.0,-0.75),0.65)
-	sign3d(world,"İHALE SAHASI  /  A BLOK",Vector3(0,4.5,-0.75),0.24)
+	facility_signs()
 	expand_world()
 	detail_world()
+	realism_exterior()
 	build_town()
 	refresh_props()
 	update_lighting()
@@ -397,41 +383,48 @@ func imported(parent: Node3D, asset: String, pos: Vector3, desired_size: float):
 	return true
 
 func make_crate(index: int, idx: int, item):
-	var x = unit_x(index)
-	var pos = Vector3(x-1.8+(idx%4)*1.2,0.0,-3.8-float(idx/4)*1.6)
-	var sz = Vector3(0.82,0.75,0.79)
+	var p = storage_layout(index,idx)
 	var root = StaticBody3D.new()
 	world.add_child(root)
-	root.position = pos
+	root.position = Vector3(unit_x(index)+p.x,0.04,p.z)
+	root.rotation.y = p.yaw
 	root.set_meta("kind","crate")
 	root.set_meta("index",index)
 	root.set_meta("item",idx)
-	var collider = CollisionShape3D.new()
-	var bs = BoxShape3D.new()
-	bs.size = sz
-	collider.shape = bs
-	collider.position.y = 0.37
-	root.add_child(collider)
-	var asset = "cardboard_box_01" if idx%3 != 1 else "wooden_crate_02"
-	if not imported(root,asset,Vector3.ZERO,0.85):
-		box(root,Vector3(0,0.37,0),sz,materials.box,false)
-		box(root,Vector3(0,0.75,0),Vector3(0.13,0.012,0.78),materials.tape,false)
-		box(root,Vector3(0,0.37,0.402),Vector3(0.13,0.75,0.013),materials.tape,false)
-	sign3d(root,"#%02d" % (idx+1),Vector3(0,0.52,0.42),0.14)
+	root.set_meta("container",p.container)
+	var shape = BoxShape3D.new()
+	shape.size = p.size
+	var col = CollisionShape3D.new()
+	col.shape = shape
+	col.position.y = p.size.y*0.5
+	root.add_child(col)
+	var alias = item_alias(item) if p.container=="visible" else p.container
+	visual_prop(root,alias,p.size)
 	prop_nodes[str(index)+":"+str(idx)] = root
+	layout_positions[str(index)+":"+str(idx)] = root.position
 
 func refresh_props():
 	for p in prop_nodes.values():
 		if is_instance_valid(p):
 			p.queue_free()
+	for p in interior_nodes:
+		if is_instance_valid(p):
+			p.queue_free()
 	prop_nodes.clear()
+	interior_nodes.clear()
+	layout_positions.clear()
 	for n in range(lots.size()):
-		var open = lots[n].status == "owned" or lots[n].status == "cleared"
-		if n < doors.size():
+		var lot = lots[n]
+		ensure_layout(lot,n)
+		var open = lot.status=="owned" or lot.status=="cleared"
+		if n<doors.size():
 			doors[n].position.y = 4.8 if open else 1.57
-		for idx in range(lots[n].items.size()):
-			if not lots[n].items[idx].opened:
-				make_crate(n,idx,lots[n].items[idx])
+		for idx in range(lot.items.size()):
+			if not lot.items[idx].opened:
+				make_crate(n,idx,lot.items[idx])
+		if lot.status!="cleared":
+			furnish_lot(n)
+	print("REALISM_LAYOUT items=",prop_nodes.size()," decor=",interior_nodes.size()," imported=",realism_imports)
 
 func build_player():
 	player = CharacterBody3D.new()
@@ -570,7 +563,7 @@ func find_target():
 		elif k == "door":
 			prompt.text = "[E]   DEPO İHALESİ"
 		elif k == "crate":
-			prompt.text = "[E]   KUTUYU AÇ / EŞYAYI AL" if lots[target.get_meta("index")].status == "owned" else "Bu depo sana ait değil."
+			prompt.text = ("[E]   EŞYAYI İNCELE / AL" if target.get_meta("container","")=="visible" else "[E]   KOLİYİ AÇ") if lots[target.get_meta("index")].status == "owned" else "Bu depo sana ait değil."
 		else:
 			prompt.text = "[E]   "+str(target.get_meta("label","İKİNCİ EL SATIŞ"))
 	else:
@@ -615,24 +608,27 @@ func category(item):
 	var t = str(item.get("type","crate"))
 	if t in ["watch","art","collect","book"]:
 		return "Antika"
-	if t in ["radio","tv","tech","camera"]:
+	if t in ["radio","tv","tech","camera","speaker","typewriter"]:
 		return "Elektronik"
-	if t == "tool":
+	if t in ["tool","toolbox","junk"]:
 		return "Alet"
 	return "Ev eşyası"
 
 func new_lot(n):
 	var items = []
-	var preferred = [["crate","chair","book"],["chair","crate","art"],["tech","radio","tv","camera"],["tool","crate"],["collect","book","art","watch"],["watch","art","camera","tech"]][n]
+	var preferred = [["crate","chair","book","bag","tote","suitcase","bike","table"],["chair","crate","art","table","vacuum","lamp","suitcase"],["tech","radio","tv","camera","speaker","typewriter"],["tool","toolbox","crate","junk","tote"],["collect","book","art","watch","guitar","typewriter"],["watch","art","camera","tech","suitcase","table","guitar"]][n]
 	var pool = []
 	for c in CATALOG:
 		if c[3] in preferred:
 			pool.append(c)
-	for i in range(rng.randi_range(5,8)+int(n/3)):
+	var fill = rng.randi_range(0,2)
+	for i in range([7,10,12][fill]):
 		var c = CATALOG[rng.randi_range(0,CATALOG.size()-1)]
 		if rng.randf()<0.72 and not pool.is_empty():
 			c = pool[rng.randi_range(0,pool.size()-1)]
-		if c[1]>=3500 and rng.randf()>0.16+float(n)*0.08:
+		if rng.randf()<0.14:
+		c = ["Karışık hurda",50,350,"junk"]
+	if c[1]>=3500 and rng.randf()>0.16+float(n)*0.08:
 			c = CATALOG[rng.randi_range(0,4)]
 		items.append({"name":c[0],"value":rng.randi_range(c[1],c[2]),"cond":rng.randi_range(30,100),"opened":false,"type":c[3],"appraised":false,"fake":c[1]>=3500 and rng.randf()<0.12})
 	var total = 0
@@ -646,7 +642,7 @@ func new_lot(n):
 		var limit = max(750,int(total*factor/250)*250)
 		maximum = max(maximum,limit)
 		rivals.append({"name":r.name,"limit":limit,"style":r.style})
-	return {"status":"open","items":items,"start":700+n*380+250*rng.randi_range(0,3),"limit":maximum,"rivals":rivals,"paid":0,"bid":0,"leader":"","clue":clue}
+	return {"status":"open","items":items,"start":700+n*380+250*rng.randi_range(0,3),"limit":maximum,"rivals":rivals,"paid":0,"bid":0,"leader":"","clue":clue,"layout_seed":rng.randi_range(1,1000000000),"fill":fill,"theme":THEMES[n]}
 
 func new_demand():
 	for cat in ["Antika","Elektronik","Alet","Ev eşyası"]:
@@ -942,7 +938,7 @@ func show_menu():
 	button(content,"AYARLAR",show_settings)
 	button(content,"SAHA REHBERİ",show_help)
 	button(content,"ÇIKIŞ",func(): get_tree().quit())
-	label(content,"v0.4C   /   SIGNATURE EDITION   •   EARLY ACCESS",13,Color(0.55,0.61,0.63))
+	label(content,"v0.4D   /   AMERICAN STORAGE   •   EARLY ACCESS",13,Color(0.55,0.61,0.63))
 	menu_info.show()
 	menu_shade.show()
 	menu_backdrop.hide()
@@ -1016,6 +1012,7 @@ func show_auction(idx):
 
 func render_auction():
 	panel_start("auction","Depo %02d  /  %s" % [auction_index+1,ZONES[auction_index]],"Görünür ipucu: "+str(lots[auction_index].get("clue","Karışık eşya"))+". Teklifler gerçek değer garantisi değildir.")
+	label(content,THEMES[auction_index]+"  /  Doluluk: "+["Az","Orta","Yoğun"][int(lots[auction_index].get("fill",1))],17)
 	label(content,"MEVCUT TEKLİF   "+cash_text(bid_price),29,Color(0.96,0.77,0.44))
 	for r in rival_roster:
 		label(content,r.name+"   /   "+r.role+"   /   "+r.style,15,Color(0.72,0.78,0.77))
@@ -1086,6 +1083,7 @@ func open_crate(n,idx):
 	if remaining == 0:
 		lot.status = "cleared"
 		reputation += 2
+		clear_lot_decor(n)
 	save_game()
 	panel_start("reveal","Eşya bulundu!", "Depo %02d  /  %d kutu kaldı" % [n+1,remaining])
 	label(content,item.name,32,Color(0.94,0.78,0.46))
@@ -1590,10 +1588,8 @@ func refresh_held():
 	camera.add_child(held_node)
 	held_node.position = Vector3(0.32,-0.40,-0.90)
 	held_node.rotation_degrees = Vector3(-8,12,4)
-	var alias = prop_alias.get(str(carried_item.get("type","crate")),"crate")
-	if not imported(held_node,alias,Vector3.ZERO,0.48):
-		if not imported(held_node,"cardboard_box_01",Vector3.ZERO,0.48):
-			box(held_node,Vector3(0,0.19,0),Vector3(0.48,0.38,0.45),materials.box,false)
+	var alias = item_alias(carried_item)
+	visual_prop(held_node,alias,Vector3(0.48,0.38,0.45))
 
 func drop_to_load():
 	if carried_item.is_empty():
@@ -1629,9 +1625,9 @@ func detail_world():
 		imported(world,"barrel",Vector3(px,0,-11.8),0.95)
 	for n in range(UNIT_COUNT):
 		var x = unit_x(n)
-		sign3d(world,ZONES[n].to_upper(),Vector3(x,3.15,-0.71),0.21)
+		# Unit numbers on fascia.
 		box(world,Vector3(x,0.04,0.5),Vector3(6.6,0.06,0.22),materials.yellow,false)
-		imported(world,"pallet",Vector3(x+2.0,0.04,-9.7),1.2)
+		pass # furnishings generated per lot
 	for n in range(6):
 		var xx = -40+n*14
 		box(world,Vector3(xx,0.1,15.8),Vector3(5,0.2,1.6),materials.ground)
@@ -1713,7 +1709,7 @@ func refresh_shop():
 		var n = Node3D.new()
 		world.add_child(n)
 		n.position = Vector3(31.0+(i%3)*3.5+float((i/9)%2)*0.72,0.2+float((i/3)%3)*0.7,-19)
-		var alias = prop_alias.get(str(item.get("type","crate")),"crate")
+		var alias = item_alias(item)
 		if not imported(n,alias,Vector3.ZERO,0.53):
 			if not imported(n,"cardboard_box_01",Vector3.ZERO,0.45):
 				box(n,Vector3(0,0.18,0),Vector3(0.45,0.36,0.42),materials.box,false)
@@ -1821,10 +1817,8 @@ func add_item_preview(item):
 	var turn = Node3D.new()
 	turn.name = "Turntable"
 	vp.add_child(turn)
-	var alias = prop_alias.get(str(item.get("type","crate")),"crate")
-	if not imported(turn,alias,Vector3.ZERO,0.8):
-		if not imported(turn,"wooden_crate_02",Vector3.ZERO,0.8):
-			box(turn,Vector3(0,0.32,0),Vector3(0.8,0.64,0.7),materials.box,false)
+	var alias = item_alias(item)
+	visual_prop(turn,alias,Vector3(0.8,0.64,0.7))
 
 func make_pickup():
 	pickup = CharacterBody3D.new()
@@ -2665,3 +2659,274 @@ func show_help():
 	label(content,"03  /  KASABA VE KARİYER",19,Color(0.89,0.75,0.49))
 	label(content,"G: harita • K: kasaba rehberi • Q: mağaza\nN: yeni gün • F: el feneri • F11: tam ekran")
 	button(content,"Ana menü",show_menu)
+
+func item_alias(item):
+	var t = str(item.get("type","crate"))
+	if t in ["bike","suitcase","table","toolbox","speaker","vacuum","bag","lamp","junk","tote","typewriter","guitar"]:
+		return t
+	return prop_alias.get(t,"crate")
+
+func ensure_layout(lot,n):
+	if not lot.has("layout_seed"):
+		lot.layout_seed = int(day)*19073+n*811+int(lot.get("start",1000))*13
+	if not lot.has("fill"):
+		lot.fill = 0 if lot.items.size()<8 else 1 if lot.items.size()<11 else 2
+	if not lot.has("theme"):
+		lot.theme = THEMES[n]
+
+func storage_layout(n,idx):
+	var lot = lots[n]
+	var r = RandomNumberGenerator.new()
+	r.seed = int(lot.layout_seed)+idx*65537
+	var side = -1.0 if idx%2==0 else 1.0
+	var x = side*(1.79+r.randf_range(-0.23,0.30))
+	var z = -2.5-int(idx/2)*1.48+r.randf_range(-0.10,0.10)
+	var alias = item_alias(lot.items[idx])
+	var visible = alias in ["chair","tv","bike","table","toolbox","speaker","vacuum","lamp","guitar","typewriter"] or r.randf()<0.28
+	var container = "visible" if visible else ["cardboard_box_01","wooden_crate_02","tote","suitcase","bag"][r.randi_range(0,4)]
+	var size = Vector3(r.randf_range(0.64,0.94),r.randf_range(0.52,0.80),r.randf_range(0.61,0.90))
+	if visible and alias in ["chair","bike","table","toolbox","vacuum"]:
+		size = Vector3(1.04,1.06,0.91)
+	elif visible and alias in ["guitar","lamp"]:
+		size = Vector3(0.58,1.12,0.55)
+	return {"x":x,"z":z,"yaw":r.randf_range(-0.40,0.40),"size":size,"container":container}
+
+func clear_lot_decor(n):
+	for p in interior_nodes.duplicate():
+		if is_instance_valid(p) and int(p.get_meta("unit",-1))==n:
+			interior_nodes.erase(p)
+			p.queue_free()
+
+func decor_item(n,alias,pos,sz,yaw=0.0):
+	var root = Node3D.new()
+	world.add_child(root)
+	root.position = Vector3(unit_x(n)+pos.x,pos.y,pos.z)
+	root.rotation.y = yaw
+	root.set_meta("unit",n)
+	visual_prop(root,alias,sz)
+	interior_nodes.append(root)
+
+func furnish_lot(n):
+	var lot = lots[n]
+	var r = RandomNumberGenerator.new()
+	r.seed = int(lot.layout_seed)+8713
+	var pool = [
+		["bag","suitcase","chair","tote","cardboard_box_01","lamp"],
+		["chair","table","bag","suitcase","lamp","cardboard_box_01"],
+		["tv","speaker","tech","radio","cardboard_box_01","tote"],
+		["toolbox","pallet","barrel","tote","junk","tool"],
+		["book","art","guitar","suitcase","typewriter","wooden_crate_02"],
+		["chair","art","table","wooden_crate_02","suitcase","collect"]][n]
+	for i in range(3+int(lot.fill)*2):
+		var side = -1.0 if i%2==0 else 1.0
+		var alias = pool[i%pool.size()]
+		var p = Vector3(side*(3.16+r.randf_range(-0.1,0.1)),0.045,-3.15-int(i/2)*1.80)
+		var sz = Vector3(0.77,0.71,0.68)
+		if alias in ["chair","table","barrel","toolbox","guitar","lamp"]:
+			sz = Vector3(0.83,1.03,0.73)
+		decor_item(n,alias,p,sz,r.randf_range(-0.30,0.30))
+	for k in range(2+int(lot.fill)):
+		decor_item(n,"cardboard_box_01" if k%2==0 else "wooden_crate_02",Vector3(-2.65+float(k%2)*5.3,0.045+int(k/2)*0.55,-10.15),Vector3(0.82,0.50,0.72),r.randf_range(-0.13,0.13))
+	if n in [0,1,5]:
+		decor_item(n,"mattress",Vector3(-3.4,0.04,-8.6),Vector3(0.34,1.7,1.15))
+	for i in range(5):
+		var p = box(world,Vector3(unit_x(n)+r.randf_range(-2.9,2.9),0.04,r.randf_range(-10,-1.8)),Vector3(r.randf_range(0.18,0.56),0.003,r.randf_range(0.12,0.36)),materials.stain,false)
+		p.set_meta("unit",n)
+		p.rotation.y = r.randf_range(0,TAU)
+		interior_nodes.append(p)
+
+func visual_prop(parent,alias,sz):
+	if imported(parent,alias,Vector3.ZERO,max(sz.x,sz.y,sz.z)):
+		realism_imports += 1
+		return
+	var h=sz.y
+	var w=sz.x
+	var d=sz.z
+	match alias:
+		"cardboard_box_01","crate","wooden_crate_02":
+			var wood = alias=="wooden_crate_02"
+			box(parent,Vector3(0,h*0.5,0),sz,materials.wood if wood else materials.box,false)
+			if wood:
+				for z in [-d*0.51,d*0.51]:
+					for y in [h*0.12,h*0.87]:
+						box(parent,Vector3(0,y,z),Vector3(w*1.03,h*0.13,0.035),materials.wood,false)
+			else:
+				box(parent,Vector3(0,h+0.004,0),Vector3(w*0.17,0.008,d),materials.tape,false)
+				box(parent,Vector3(0,h*0.5,d*0.503),Vector3(w*0.17,h,0.008),materials.tape,false)
+				box(parent,Vector3(w*0.28,h*0.73,d*0.509),Vector3(w*0.25,h*0.13,0.009),materials.white,false)
+		"tote","toolbox","suitcase":
+			box(parent,Vector3(0,h*0.48,0),Vector3(w,h*0.94,d),materials.blue if alias=="tote" else materials.frame,false)
+			box(parent,Vector3(0,h*0.96,0),Vector3(w*1.06,h*0.12,d*1.06),materials.metal,false)
+			for x in [-w*0.34,w*0.34]:
+				box(parent,Vector3(x,h*0.74,d*0.51),Vector3(w*0.11,h*0.16,0.025),materials.metal,false)
+			box(parent,Vector3(0,h*1.06,0),Vector3(w*0.36,h*0.11,d*0.10),materials.rubber,false)
+		"bag","junk","mattress":
+			body_part(parent,Vector3(0,h*0.46,0),sz,materials.rubber if alias=="junk" else materials.fabric)
+			if alias!="mattress":
+				box(parent,Vector3(0,h*0.83,0),Vector3(w*0.24,h*0.18,d*0.22),materials.rubber,false)
+		"chair","table":
+			var chair = alias=="chair"
+			var y = h*0.47 if chair else h*0.90
+			box(parent,Vector3(0,y,0),Vector3(w,y*0.14,d),materials.wood,false)
+			for x in [-w*0.40,w*0.40]:
+				for z in [-d*0.39,d*0.39]:
+					box(parent,Vector3(x,y*0.5,z),Vector3(w*0.075,y,d*0.075),materials.wood,false)
+			if chair:
+				box(parent,Vector3(0,h*0.76,-d*0.40),Vector3(w*0.88,h*0.47,d*0.12),materials.fabric,false)
+		"tv","speaker","radio","tech","typewriter":
+			box(parent,Vector3(0,h*0.5,0),sz,materials.frame,false)
+			if alias=="speaker":
+				cylinder(parent,Vector3(0,h*0.38,d*0.51),w*0.29,0.025,materials.rubber,Vector3(90,0,0))
+				cylinder(parent,Vector3(0,h*0.77,d*0.51),w*0.14,0.025,materials.metal,Vector3(90,0,0))
+			else:
+				box(parent,Vector3(0,h*0.59,d*0.51),Vector3(w*0.78,h*0.60,0.03),materials.glass,false)
+				box(parent,Vector3(0,h*0.12,d*0.53),Vector3(w*0.60,h*0.06,0.02),materials.metal,false)
+		"bike":
+			for z in [-d*0.33,d*0.33]:
+				cylinder(parent,Vector3(0,h*0.30,z),h*0.27,w*0.10,materials.rubber,Vector3(0,0,90))
+				cylinder(parent,Vector3(0,h*0.30,z),h*0.20,w*0.12,materials.metal,Vector3(0,0,90))
+			box(parent,Vector3(0,h*0.58,0),Vector3(w*0.14,h*0.12,d*0.68),materials.red,false)
+			box(parent,Vector3(0,h*0.77,-d*0.24),Vector3(w*0.62,h*0.08,d*0.08),materials.frame,false)
+		"guitar","lamp","vacuum":
+			body_part(parent,Vector3(0,h*0.31,0),Vector3(w*0.72,h*0.55,d*0.62),materials.wood if alias=="guitar" else materials.blue)
+			box(parent,Vector3(0,h*0.73,0),Vector3(w*0.14,h*0.55,d*0.13),materials.wood,false)
+			if alias=="lamp":
+				cylinder(parent,Vector3(0,h*0.84,0),w*0.36,h*0.25,materials.cream)
+		"book","art":
+			for i in range(3):
+				var p=box(parent,Vector3(0,h*(0.15+i*0.28),0),Vector3(w,h*0.23,d),materials.wood if i%2==0 else materials.cream,false)
+				p.rotation.y=float(i)*0.08
+		"barrel":
+			cylinder(parent,Vector3(0,h*0.5,0),w*0.43,h,materials.blue)
+		_:
+			box(parent,Vector3(0,h*0.5,0),sz,materials.box,false)
+
+func build_american_unit(n):
+	var x=unit_x(n)
+	var paint=materials.door_blue if n%3!=1 else materials.door_orange
+	box(world,Vector3(x,0.018,-6),Vector3(7.8,0.036,10),materials.ground,false)
+	box(world,Vector3(x,2,-11),Vector3(8,4,0.32),materials.cream)
+	for side in [-1,1]:
+		box(world,Vector3(x+side*3.95,2,-6),Vector3(0.24,4,10),materials.wall)
+		box(world,Vector3(x+side*3.66,1.55,-0.92),Vector3(0.54,3.1,0.55),materials.cream)
+		box(world,Vector3(x+side*3.35,1.55,-0.81),Vector3(0.085,3.1,0.18),materials.metal,false)
+		cylinder(world,Vector3(x+side*3.50,0.50,-0.14),0.12,1.0,materials.yellow)
+		box(world,Vector3(x+side*3.70,0.16,-0.59),Vector3(0.48,0.27,0.09),materials.rust,false)
+	box(world,Vector3(x,4.06,-6),Vector3(8,0.22,10.2),materials.roof)
+	for j in [-1,1]:
+		var roof=box(world,Vector3(x,4.32,-6+j*2.0),Vector3(8.05,0.18,6.25),materials.metal,false)
+		roof.rotation_degrees.x=j*5
+	box(world,Vector3(x,3.64,-0.90),Vector3(8,0.72,0.40),materials.cream)
+	box(world,Vector3(x,4.05,-0.66),Vector3(8.03,0.19,0.24),materials.door_blue,false)
+	for k in range(19):
+		box(world,Vector3(x-3.8+k*0.42,3.65,-0.67),Vector3(0.035,0.56,0.028),materials.metal,false)
+	box(world,Vector3(x,3.66,-0.63),Vector3(1.48,0.44,0.05),materials.frame,false)
+	sign3d(world,"%03d" % (101+n),Vector3(x,3.66,-0.59),0.35)
+	var door=box(world,Vector3(x,1.57,-1),Vector3(6.6,3.12,0.16),paint)
+	door.set_meta("kind","door")
+	door.set_meta("index",n)
+	doors.append(door)
+	for j in range(24):
+		box(door,Vector3(0,-1.48+j*0.126,0.092),Vector3(6.56,0.024,0.05),materials.metal,false)
+	box(door,Vector3(0,-1.41,0.11),Vector3(6.58,0.16,0.09),materials.frame,false)
+	box(door,Vector3(2.63,-0.30,0.15),Vector3(0.24,0.20,0.09),materials.metal,false)
+	box(door,Vector3(2.63,-0.30,0.23),Vector3(0.10,0.13,0.08),materials.yellow,false)
+	box(door,Vector3(0,-1.14,0.18),Vector3(0.42,0.09,0.12),materials.frame,false)
+	for i in range(7):
+		var p=box(door,Vector3(-3.10+i*0.92,-1.36+float(i%3)*0.05,0.121),Vector3(0.22+0.07*(i%3),0.10+0.025*(i%4),0.007),materials.rust,false)
+		p.rotation.z=float(i%3)*0.07
+	for zz in [-3.1,-6.2,-9.1]:
+		box(world,Vector3(x,3.91,zz),Vector3(7.70,0.12,0.14),materials.frame,false)
+	lamp(Vector3(x,3.72,-5.4),2.5)
+	lamp(Vector3(x,3.72,-9.1),1.3)
+	box(world,Vector3(x-3.67,3.45,-6),Vector3(0.065,0.065,9.4),materials.metal,false)
+
+func chain_fence(a:Vector3,b:Vector3):
+	var length=a.distance_to(b)
+	var frame=Node3D.new()
+	world.add_child(frame)
+	frame.position=(a+b)*0.5
+	frame.rotation.y=atan2(-(b.z-a.z),b.x-a.x)
+	var mesh=ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES,materials.metal)
+	var half=length*0.5
+	for i in range(int(length/0.28)+10):
+		var x=-half-2.1+i*0.28
+		for d in [-1.0,1.0]:
+			var ax=x if d>0 else x+2.1
+			var bx=x+2.1 if d>0 else x
+			var t0=max(0.0,(-half-ax)/2.1) if d>0 else max(0.0,(ax-half)/2.1)
+			var t1=min(1.0,(half-ax)/2.1) if d>0 else min(1.0,(ax+half)/2.1)
+			if t1>t0:
+				mesh.surface_add_vertex(Vector3(lerp(ax,bx,t0),0.08+2.1*t0,0))
+				mesh.surface_add_vertex(Vector3(lerp(ax,bx,t1),0.08+2.1*t1,0))
+	mesh.surface_end()
+	var mi=MeshInstance3D.new()
+	mi.mesh=mesh
+	frame.add_child(mi)
+	for y in [0.1,2.2]:
+		box(frame,Vector3(0,y,0),Vector3(length,0.075,0.075),materials.metal,false)
+	for i in range(int(ceil(length/3.0))+1):
+		cylinder(frame,Vector3(min(half,-half+i*3.0),1.14,0),0.055,2.28,materials.metal)
+	var body=StaticBody3D.new()
+	frame.add_child(body)
+	var col=CollisionShape3D.new()
+	var shape=BoxShape3D.new()
+	shape.size=Vector3(length,2.2,0.08)
+	col.shape=shape
+	col.position.y=1.1
+	body.add_child(col)
+
+func facility_signs():
+	box(world,Vector3(0,4.72,-0.78),Vector3(10.4,1.05,0.16),materials.door_blue,false)
+	sign3d(world,"EMPIRE SELF STORAGE",Vector3(0,4.85,-0.66),0.49)
+	sign3d(world,"PUBLIC AUCTIONS  /  UNIT 101-106",Vector3(0,4.48,-0.66),0.20)
+	for side in [-1,1]:
+		cylinder(world,Vector3(side*7.0,2.3,43.5),0.12,4.6,materials.metal)
+	box(world,Vector3(0,4.48,43.5),Vector3(14.2,0.35,0.35),materials.door_blue,false)
+	sign3d(world,"EMPIRE SELF STORAGE",Vector3(0,4.48,43.72),0.32)
+	for i in range(3):
+		var p=Vector3(-27.7,1.1,-0.1+i*2.0)
+		box(world,p,Vector3(0.10,1.9,0.10),materials.frame,false)
+		var board=box(world,p+Vector3(0,0.65,0.06),Vector3(1.45,0.70,0.08),materials.cream,false)
+		sign3d(board,["AUCTION TODAY","NO TRESPASSING","OFFICE →"][i],Vector3(0,0,0.055),0.13)
+
+func realism_exterior():
+	var booth=Node3D.new()
+	world.add_child(booth)
+	booth.position=Vector3(10,0,42)
+	box(booth,Vector3(0,1.25,0),Vector3(2.8,2.5,2.5),materials.cream)
+	box(booth,Vector3(0,2.58,0),Vector3(3.2,0.18,2.9),materials.door_blue,false)
+	box(booth,Vector3(0,1.63,-1.27),Vector3(1.85,0.86,0.045),materials.glass,false)
+	box(booth,Vector3(-1.42,1.60,0),Vector3(0.04,0.85,1.45),materials.glass,false)
+	sign3d(booth,"SECURITY",Vector3(0,2.18,1.28),0.22)
+	box(world,Vector3(34,3.0,0),Vector3(6.7,0.18,1.75),materials.door_blue,false)
+	sign3d(world,"PAYMENT OFFICE",Vector3(34,3.10,0.90),0.28)
+	for i in range(3):
+		var x=-24.0+i*24.0
+		box(world,Vector3(x,3.85,-0.35),Vector3(0.08,0.08,0.55),materials.metal,false)
+		var cam=box(world,Vector3(x,3.83,0.02),Vector3(0.21,0.19,0.37),materials.cream,false)
+		cam.rotation_degrees.x=-17
+		box(cam,Vector3(0,0,-0.195),Vector3(0.13,0.12,0.022),materials.glass,false)
+	for n in range(6):
+		var x=unit_x(n)
+		for z in [1.2,2.65]:
+			for side in [-1,1]:
+				box(world,Vector3(x+side*3.20,0.043,z),Vector3(0.11,0.009,1.10),materials.yellow,false)
+		box(world,Vector3(x,0.042,0.85),Vector3(6.25,0.009,0.08),materials.yellow,false)
+	for i in range(9):
+		var x=-43.0+i*10.6
+		box(world,Vector3(x,0.049,16.5),Vector3(0.52,0.018,0.46),materials.frame,false)
+		for j in range(7):
+			box(world,Vector3(x-0.23+j*0.076,0.061,16.5),Vector3(0.035,0.009,0.43),materials.metal,false)
+	var r=RandomNumberGenerator.new()
+	r.seed=49192
+	for i in range(32):
+		var p=Vector3(r.randf_range(-45,45),0.064,r.randf_range(1.8,36))
+		var direction=r.randf_range(0,TAU)
+		for k in range(r.randi_range(2,4)):
+			var length=r.randf_range(0.18,0.72)
+			var seg=box(world,p+Vector3(sin(direction)*length*0.5,0,cos(direction)*length*0.5),Vector3(0.018,0.005,length),materials.stain,false)
+			seg.rotation.y=direction
+			p+=Vector3(sin(direction)*length,0,cos(direction)*length)
+			direction+=r.randf_range(-0.65,0.65)

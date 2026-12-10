@@ -30,6 +30,18 @@ func run():
 	g.generate_lots()
 	g.refresh_props()
 	assert(g.lots.size()==6)
+	assert(g.interior_nodes.size()>30)
+	assert(g.prop_nodes.size()>=42)
+	var positions = g.layout_positions.duplicate(true)
+	g.refresh_props()
+	assert(positions==g.layout_positions)
+	for n in range(6):
+		assert(g.lots[n].has("layout_seed") and g.lots[n].has("theme"))
+		for k in range(g.lots[n].items.size()):
+			var placement = g.storage_layout(n,k)
+			assert(abs(placement.x)>1.35 and placement.z>-10.2)
+	assert(ResourceLoader.exists("res://assets/asphalt_real_diff.png"))
+	print("REALISM_SMOKE_PASS items=",g.prop_nodes.size()," decor=",g.interior_nodes.size()," imported=",g.realism_imports)
 	g.show_auction(0)
 	g.bidder_limit = 0
 	g.place_bid()
