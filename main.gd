@@ -6,7 +6,12 @@ const CATALOG = [
 	["Deri koltuk", 900, 2200, "chair"], ["Ahşap sandık", 300, 1300, "crate"],
 	["Retro televizyon", 1500, 4500, "tv"], ["Koleksiyon saati", 4000, 14000, "watch"],
 	["Eski fotoğraf makinesi", 1800, 6500, "camera"], ["Antika tablo", 5000, 20000, "art"],
-	["Nadir koleksiyon", 13000, 35000, "crate"], ["Kitap koleksiyonu", 300, 1800, "book"]
+	["Nadir koleksiyon", 13000, 35000, "crate"], ["Kitap koleksiyonu", 300, 1800, "book"],
+	["Matkap seti",450,1700,"tool"], ["Hoparlör",800,3200,"tech"], ["Dizüstü bilgisayar",1600,7000,"tech"], ["Oyun konsolu",1800,6500,"tech"],
+	["Vintage gitar",3500,14000,"collect"], ["Gümüş takımı",1800,8000,"collect"], ["Dikiş makinesi",800,2800,"tool"], ["Kompresör",1800,6200,"tool"],
+	["Porselen vazo",450,2200,"art"], ["Antika saat",3500,17000,"watch"], ["Plak koleksiyonu",700,5500,"book"], ["Altın yüzük",6500,24000,"watch"],
+	["Projeksiyon",1100,4500,"tech"], ["Spor ekipmanı",450,1900,"tool"], ["Kamp malzemesi",300,1700,"crate"], ["Tasarımcı koltuğu",2100,9000,"chair"],
+	["Fotoğraf lensi",2300,9000,"camera"], ["Plak çalar",900,4500,"radio"]
 ]
 var cash = 15000
 var day = 1
@@ -45,17 +50,45 @@ var torch: SpotLight3D
 var sun: DirectionalLight3D
 var environment: Environment
 var started = false
+const UNIT_COUNT = 6
+const ZONES = ["Mahalle","Ev eşyası","Elektronik","Atölye","Koleksiyon","Premium"]
+var cinematic: Camera3D
+var intro_cover: ColorRect
+var intro_label: Label
+var intro_time = 0.0
+var menu_clock = 0.0
+var day_time = 8.0
+var revenue = 0
+var expenses = 0
+var dealer = 0
+var repair_skill = 0
+var expert = 0
+var cargo = []
+var demand = {}
+var visitors = []
+var crosshair: Label
+var audio_player: AudioStreamPlayer
+var sound_enabled = true
+var world_rng = RandomNumberGenerator.new()
 
 func _ready():
 	rng.randomize()
 	load_game()
 	if lots.is_empty():
 		generate_lots()
+	else:
+		while lots.size()<UNIT_COUNT:
+			lots.append(new_lot(lots.size()))
+	if demand.is_empty():
+		new_demand()
+	world_rng.seed = 70441
 	make_materials()
 	build_world()
 	build_player()
 	build_ui()
+	build_cinematic()
 	show_menu()
+	start_intro()
 
 func mat(color: Color, rough = 0.85, metal = 0.0, texture_name = "", tiling = 1.0):
 	var m = StandardMaterial3D.new()
@@ -70,6 +103,8 @@ func mat(color: Color, rough = 0.85, metal = 0.0, texture_name = "", tiling = 1.
 			m.uv1_scale = Vector3.ONE * tiling
 		path = "res://assets/" + texture_name + "_nor.jpg"
 		if ResourceLoader.exists(path):
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3.ONE * tiling
 			m.normal_enabled = true
 			m.normal_texture = load(path)
 			m.normal_scale = 0.65
@@ -87,7 +122,13 @@ func make_materials():
 		"wood": mat(Color(0.38,0.24,0.14),0.85),
 		"yellow": mat(Color(0.86,0.57,0.14),0.6),
 		"asphalt": mat(Color(0.22,0.23,0.22),0.98,0.0,"floor",0.35),
-		"white": mat(Color(0.9,0.89,0.81),0.7)
+		"white": mat(Color(0.9,0.89,0.81),0.7),
+		"glass": mat(Color(0.17,0.29,0.32),0.18,0.32),
+		"grass": mat(Color(0.28,0.34,0.22),0.98),
+		"brick": mat(Color(0.54,0.34,0.25),0.92,0.0,"wall",0.65),
+		"blue": mat(Color(0.16,0.27,0.35),0.72,0.25),
+		"rubber": mat(Color(0.07,0.08,0.09),0.98),
+		"red": mat(Color(0.56,0.13,0.09),0.65,0.25)
 	}
 
 func box(parent: Node3D, pos: Vector3, size: Vector3, material, collision = true):
@@ -163,12 +204,12 @@ func build_world():
 	sun.light_energy = 1.65
 	sun.shadow_enabled = true
 	add_child(sun)
-	box(world,Vector3(0,-0.25,0),Vector3(62,0.5,48),materials.ground)
-	box(world,Vector3(0,0.005,10),Vector3(54,0.03,8),materials.asphalt,false)
-	for n in range(-5,6):
+	box(world,Vector3(0,-0.25,0),Vector3(112,0.5,94),materials.ground)
+	box(world,Vector3(0,0.005,10),Vector3(90,0.03,8),materials.asphalt,false)
+	for n in range(-9,10):
 		box(world,Vector3(n*4.4,0.03,10),Vector3(2.4,0.03,0.11),materials.white,false)
-	for n in range(3):
-		var x = (n-1)*8.0
+	for n in range(UNIT_COUNT):
+		var x = unit_x(n)
 		box(world,Vector3(x,0.02,-6),Vector3(7.8,0.04,10),materials.ground,false)
 		box(world,Vector3(x,2.0,-11),Vector3(8,4,0.32),materials.wall)
 		box(world,Vector3(x-3.95,2,-6),Vector3(0.25,4,10),materials.wall)
@@ -178,7 +219,7 @@ func build_world():
 		for side in [-1,1]:
 			box(world,Vector3(x+side*3.65,1.55,-0.94),Vector3(0.52,3.1,0.55),materials.frame)
 			box(world,Vector3(x+side*3.3,0.47,-0.2),Vector3(0.25,0.94,0.25),materials.yellow)
-		sign3d(world,"UNIT  %02d" % (n+1),Vector3(x,3.65,-0.77),0.42)
+		sign3d(world,"DEPO  %02d" % (n+1),Vector3(x,3.65,-0.77),0.42)
 		var door = box(world,Vector3(x,1.57,-1),Vector3(6.6,3.12,0.16),materials.metal)
 		door.set_meta("kind","door")
 		door.set_meta("index",n)
@@ -197,15 +238,15 @@ func build_world():
 			for h in [0.28,1.04,1.85]:
 				box(world,Vector3(sx,h,-8),Vector3(1.12,0.07,2.4),materials.metal)
 	# Office, outdoor loading lane and fence
-	box(world,Vector3(16,1.7,-6),Vector3(6,3.4,0.35),materials.wall)
-	box(world,Vector3(16,3.15,-2.8),Vector3(6.5,0.2,6.5),materials.roof)
-	for sx in [13.0,19.0]:
+	box(world,Vector3(34,1.7,-6),Vector3(6,3.4,0.35),materials.wall)
+	box(world,Vector3(34,3.15,-2.8),Vector3(6.5,0.2,6.5),materials.roof)
+	for sx in [31.0,37.0]:
 		box(world,Vector3(sx,1.5,-3),Vector3(0.25,3,6),materials.wall)
-	var counter = box(world,Vector3(16,0.62,-3.7),Vector3(3.9,1.24,0.85),materials.wood)
+	var counter = box(world,Vector3(34,0.62,-3.7),Vector3(3.9,1.24,0.85),materials.wood)
 	counter.set_meta("kind","market")
-	sign3d(world,"EMPIRE  /  SECOND HAND",Vector3(16,2.65,-0.5),0.31)
-	sign3d(world,"E  •  SATIŞ NOKTASI",Vector3(16,1.75,-3.2),0.22)
-	lamp(Vector3(16,2.95,-3.4),4.0)
+	sign3d(world,"EMPIRE  /  SECOND HAND",Vector3(34,2.65,-0.5),0.31)
+	sign3d(world,"E  •  SATIŞ NOKTASI",Vector3(34,1.75,-3.2),0.22)
+	lamp(Vector3(34,2.95,-3.4),4.0)
 	for n in range(12):
 		box(world,Vector3(-26+n*4.6,1.2,19),Vector3(0.15,2.4,0.15),materials.frame)
 		if n < 11:
@@ -213,13 +254,15 @@ func build_world():
 			box(world,Vector3(-23.7+n*4.6,2.05,19),Vector3(4.6,0.12,0.12),materials.frame)
 	for n in range(8):
 		box(world,Vector3(-26,1.2,-13+n*4.6),Vector3(0.16,2.4,0.16),materials.frame)
-	box(world,Vector3(0,1.2,23),Vector3(60,2.4,0.2),materials.frame)
-	box(world,Vector3(29,1.2,0),Vector3(0.2,2.4,46),materials.frame)
-	box(world,Vector3(-29,1.2,0),Vector3(0.2,2.4,46),materials.frame)
-	box(world,Vector3(0,1.2,-22),Vector3(60,2.4,0.2),materials.frame)
+	box(world,Vector3(0,1.2,45),Vector3(110,2.4,0.2),materials.frame)
+	box(world,Vector3(54,1.2,0),Vector3(0.2,2.4,90),materials.frame)
+	box(world,Vector3(-54,1.2,0),Vector3(0.2,2.4,90),materials.frame)
+	box(world,Vector3(0,1.2,-45),Vector3(110,2.4,0.2),materials.frame)
 	sign3d(world,"STORAGE EMPIRE",Vector3(0,5.0,-0.75),0.65)
 	sign3d(world,"İHALE SAHASI  /  A BLOK",Vector3(0,4.5,-0.75),0.24)
+	expand_world()
 	refresh_props()
+	update_lighting()
 
 func imported(parent: Node3D, asset: String, pos: Vector3, desired_size: float):
 	var path = "res://assets/" + asset + "/" + asset + ".gltf"
@@ -250,8 +293,8 @@ func imported(parent: Node3D, asset: String, pos: Vector3, desired_size: float):
 	return true
 
 func make_crate(index: int, idx: int, item):
-	var x = (index-1)*8.0
-	var pos = Vector3(x-1.35+(idx%3)*1.35,0.0,-4.15-float(idx/3)*1.35)
+	var x = unit_x(index)
+	var pos = Vector3(x-1.8+(idx%4)*1.2,0.0,-3.8-float(idx/4)*1.6)
 	var sz = Vector3(0.82,0.75,0.79)
 	var root = StaticBody3D.new()
 	world.add_child(root)
@@ -337,6 +380,11 @@ func _physics_process(delta):
 		camera.position.y = 1.62 + sin(Time.get_ticks_msec()*0.011)*0.026*min(v.length(),1.0)
 
 func _process(delta):
+	update_cinematic(delta)
+	if started and overlay == "":
+		day_time = min(20.0,day_time+delta*0.009)
+		update_lighting()
+		animate_visitors(delta)
 	if toast_time > 0:
 		toast_time -= delta
 		if toast_time <= 0:
@@ -348,6 +396,9 @@ func _unhandled_input(event):
 		pitch = clamp(pitch-event.relative.y*mouse_speed,-1.35,1.35)
 		camera.rotation.x = pitch
 	if event is InputEventKey and event.pressed and not event.echo:
+		if overlay == "intro":
+			finish_intro()
+			return
 		if event.physical_keycode == KEY_F11:
 			get_window().mode = Window.MODE_WINDOWED if get_window().mode != Window.MODE_WINDOWED else Window.MODE_FULLSCREEN
 		if event.physical_keycode == KEY_ESCAPE:
@@ -367,6 +418,8 @@ func _unhandled_input(event):
 				KEY_N: show_day()
 				KEY_F: torch.visible = not torch.visible
 				KEY_TAB: show_auctions()
+				KEY_J: show_business()
+				KEY_G: show_map()
 
 func find_target():
 	target = null
@@ -383,9 +436,9 @@ func find_target():
 		elif k == "crate":
 			prompt.text = "[E]   KUTUYU AÇ" if lots[target.get_meta("index")].status == "owned" else "Bu depo sana ait değil."
 		else:
-			prompt.text = "[E]   İKİNCİ EL SATIŞ"
+			prompt.text = "[E]   "+str(target.get_meta("label","İKİNCİ EL SATIŞ"))
 	else:
-		prompt.text = "[TAB] İhaleler    [I] Envanter    [M] Pazar    [N] Yeni gün    [F] Fener"
+		prompt.text = "[TAB] İhale   [I] Envanter   [M] Pazar   [J] İşletme   [G] Harita   [N] Gün"
 
 func interact():
 	if not is_instance_valid(target):
@@ -394,34 +447,63 @@ func interact():
 		"door": show_auction(target.get_meta("index"))
 		"crate": open_crate(target.get_meta("index"),target.get_meta("item"))
 		"market": show_market()
+		"workshop": show_inventory()
+		"office": show_business()
+		"cargo": show_cargo()
+
+func unit_x(n):
+	return (float(n)-2.5)*8.0
+
+func category(item):
+	var t = str(item.get("type","crate"))
+	if t in ["watch","art","collect","book"]:
+		return "Antika"
+	if t in ["radio","tv","tech","camera"]:
+		return "Elektronik"
+	if t == "tool":
+		return "Alet"
+	return "Ev eşyası"
+
+func new_lot(n):
+	var items = []
+	var preferred = [["crate","chair","book"],["chair","crate","art"],["tech","radio","tv","camera"],["tool","crate"],["collect","book","art","watch"],["watch","art","camera","tech"]][n]
+	var pool = []
+	for c in CATALOG:
+		if c[3] in preferred:
+			pool.append(c)
+	for i in range(rng.randi_range(5,8)+int(n/3)):
+		var c = CATALOG[rng.randi_range(0,CATALOG.size()-1)]
+		if rng.randf()<0.72 and not pool.is_empty():
+			c = pool[rng.randi_range(0,pool.size()-1)]
+		if c[1]>=3500 and rng.randf()>0.16+float(n)*0.08:
+			c = CATALOG[rng.randi_range(0,4)]
+		items.append({"name":c[0],"value":rng.randi_range(c[1],c[2]),"cond":rng.randi_range(30,100),"opened":false,"type":c[3],"appraised":false,"fake":c[1]>=3500 and rng.randf()<0.12})
+	var total = 0
+	for item in items:
+		total += value_of(item)
+	return {"status":"open","items":items,"start":700+n*380+250*rng.randi_range(0,3),"limit":max(1000,int(total*rng.randf_range(0.35,0.78)/250)*250),"paid":0,"bid":0,"leader":"","clue":category(items[0])}
+
+func new_demand():
+	for cat in ["Antika","Elektronik","Alet","Ev eşyası"]:
+		demand[cat] = rng.randf_range(0.77,1.31)
 
 func generate_lots():
 	lots = []
-	market = rng.randf_range(0.84,1.19)
-	for n in range(3):
-		var items = []
-		for i in range(rng.randi_range(5,8)):
-			var roll = rng.randf()
-			var index = rng.randi_range(0,3) if roll < 0.54 else rng.randi_range(4,6)
-			if roll > 0.91:
-				index = rng.randi_range(7,9)
-			var c = CATALOG[index]
-			items.append({"name":c[0],"value":rng.randi_range(c[1],c[2]),"cond":rng.randi_range(40,100),"opened":false,"type":c[3]})
-		var total = 0
-		for item in items:
-			total += value_of(item)
-		lots.append({"status":"open","items":items,"start":rng.randi_range(8,18)*100,"limit":max(1000,int(total*rng.randf_range(0.35,0.82)/250)*250),"paid":0})
+	market = rng.randf_range(0.94,1.08)
+	new_demand()
+	for n in range(UNIT_COUNT):
+		lots.append(new_lot(n))
 
 func value_of(item):
-	return int(item.value*(0.4+0.6*float(item.cond)/100.0))
+	return int(item.value*(0.4+0.6*float(item.cond)/100.0)*(0.16 if item.get("fake",false) else 1.0))
 
 func sale_value(item):
-	return int(value_of(item)*market)
+	return int(value_of(item)*market*float(demand.get(category(item),1.0))*(1.0+dealer*0.06)*(1.0 if item.get("appraised",false) else 0.86))
 
 func save_game():
 	var f = FileAccess.open(SAVE,FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market}))
+		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"sound":sound_enabled}))
 
 func load_game():
 	if not FileAccess.file_exists(SAVE):
@@ -439,6 +521,15 @@ func load_game():
 		inventory = d.get("inventory",[])
 		lots = d.get("lots",[])
 		market = float(d.get("market",1.0))
+		demand = d.get("demand",{})
+		day_time = float(d.get("day_time",8.0))
+		expenses = int(d.get("expenses",0))
+		revenue = int(d.get("revenue",0))
+		expert = int(d.get("expert",0))
+		repair_skill = int(d.get("repair_skill",0))
+		dealer = int(d.get("dealer",0))
+		cargo = d.get("cargo",[])
+		sound_enabled = bool(d.get("sound",true))
 
 func cash_text(v):
 	return str(int(v))+" TL"
@@ -492,6 +583,7 @@ func build_ui():
 	hud.add_theme_constant_override("outline_size",7)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var cross = Label.new()
+	crosshair = cross
 	root.add_child(cross)
 	cross.text = "·"
 	cross.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -550,6 +642,9 @@ func panel_start(id, title, subtitle):
 	overlay = id
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	panel.visible = true
+	set_panel_layout(id=="menu")
+	hud.visible = id!="menu" and started
+	crosshair.visible = false
 	prompt.text = ""
 	for child in content.get_children():
 		content.remove_child(child)
@@ -564,16 +659,28 @@ func close_panel():
 		return
 	overlay = ""
 	panel.hide()
+	camera.current = true
+	hud.show()
+	crosshair.show()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func show_menu():
-	panel_start("menu","STORAGE EMPIRE","Bir depo. Bilinmeyen bir servet. Kendi ticaret hikâyeni yaz.")
-	label(content,"İHALE  /  KEŞİF  /  TİCARET",22,Color(0.9,0.77,0.52))
-	label(content,"WASD yürü · Fare bak · E etkileşim · TAB ihaleler · I envanter · M pazar · N yeni gün · F fener")
-	button(content,"Kariyere devam et" if day > 1 or won > 0 else "Kariyere başla",func(): started=true; close_panel())
-	button(content,"Grafik ayarları",show_settings)
+	if cinematic:
+		cinematic.current = true
+	panel_start("menu","STORAGE\nEMPIRE","DEPO AVCILIĞI  /  TİCARET SİMÜLASYONU")
+	title_label.add_theme_font_size_override("font_size",76)
+	label(content,"Her kapının ardında başka bir hikâye.",21,Color(0.90,0.78,0.56))
+	label(content,"GÜN %d   •   %s   •   İTİBAR %d" % [day,cash_text(cash),reputation],16)
+	button(content,"KARİYERE DEVAM ET" if day > 1 or won > 0 else "YENİ KARİYERE BAŞLA",func(): started=true; close_panel(); toast("TAB: ihaleler  /  G: harita"))
+	button(content,"Grafik ve ses ayarları",show_settings)
+	button(content,"Oynanış rehberi",show_help)
 	button(content,"Oyundan çık",func(): get_tree().quit())
-	label(content,"Erken geliştirme sürümü • Godot 4 • Powered by Poly Haven",13)
+	label(content,"EARLY ACCESS  /  v0.2  •  INDUSTRIAL DISTRICT",12)
+
+func show_help():
+	panel_start("help","Saha rehberi","Depo satın al, kutuları aç, yükleme alanına teslim et ve değerinde sat.")
+	label(content,"WASD • Yürü / Shift • Koş / Fare • Bak / E • Etkileşim\nTAB • İhaleler / I • Envanter / M • Pazar / J • İşletme\nG • Harita / N • Yeni gün / F • El feneri / F11 • Tam ekran")
+	button(content,"Ana menü",show_menu)
 
 func show_pause():
 	panel_start("pause","Mola","Kariyerin otomatik kaydediliyor.")
@@ -588,6 +695,7 @@ func show_settings():
 		var p = preset
 		button(content,p[0],func(): get_viewport().scaling_3d_scale=p[1]; environment.ssao_enabled=p[2]; environment.glow_enabled=p[2]; toast("Grafik ayarı: "+p[0]))
 	button(content,"Tam ekran / pencere",func(): get_window().mode=Window.MODE_WINDOWED if get_window().mode!=Window.MODE_WINDOWED else Window.MODE_FULLSCREEN)
+	button(content,"Ses: "+("Açık" if sound_enabled else "Kapalı"),func(): sound_enabled=not sound_enabled; save_game(); show_settings())
 	button(content,"Geri",func(): if_back_settings())
 
 func if_back_settings():
@@ -601,7 +709,7 @@ func show_auctions():
 	for i in range(lots.size()):
 		var idx = i
 		var lot = lots[idx]
-		button(content,"DEPO %02d  •  %s  •  %s" % [idx+1,cash_text(lot.start),lot.status],func(): show_auction(idx))
+		button(content,"%02d  •  %s  •  %s  •  %s" % [idx+1,ZONES[idx],cash_text(max(lot.start,lot.get("bid",0))),status_text(lot.status)],func(): show_auction(idx))
 	button(content,"Geri dön",close_panel)
 
 func show_auction(idx):
@@ -614,13 +722,13 @@ func show_auction(idx):
 		toast("Bu ihale kapandı.")
 		return
 	auction_index = idx
-	bid_price = int(lot.start)
+	bid_price = int(max(lot.start,lot.get("bid",0)))
 	bidder_limit = int(lot.limit)
 	bid_log = ["İhale başladı. Üç rakip teklif bekliyor."]
 	render_auction()
 
 func render_auction():
-	panel_start("auction","Depo %02d" % (auction_index+1),"Teklifini artır veya risk alma, ihaleden çekil.")
+	panel_start("auction","Depo %02d  /  %s" % [auction_index+1,ZONES[auction_index]],"Görünür ipucu: "+str(lots[auction_index].get("clue","Karışık eşya"))+". Teklifler gerçek değer garantisi değildir.")
 	label(content,"MEVCUT TEKLİF   "+cash_text(bid_price),29,Color(0.96,0.77,0.44))
 	for entry in bid_log.slice(max(0,bid_log.size()-5)):
 		label(content,entry,16)
@@ -635,12 +743,17 @@ func place_bid():
 	if counter <= bidder_limit:
 		bid_log.append(["Selim","Derya","Cem"][rng.randi_range(0,2)]+": "+cash_text(counter))
 		bid_price = counter+250
+		lots[auction_index].bid = bid_price
+		save_game()
+		play_chime(330.0)
 		render_auction()
 		return
 	var lot = lots[auction_index]
 	lot.status = "owned"
 	lot.paid = bid_price
 	cash -= bid_price
+	expenses += bid_price
+	play_chime(660.0)
 	reputation += 2
 	won += 1
 	var door = doors[auction_index]
@@ -657,7 +770,8 @@ func open_crate(n,idx):
 		return
 	var item = lot.items[idx]
 	item.opened = true
-	inventory.append(item.duplicate(true))
+	cargo.append(item.duplicate(true))
+	play_chime(740.0)
 	var key = str(n)+":"+str(idx)
 	if prop_nodes.has(key):
 		prop_nodes[key].queue_free()
@@ -672,8 +786,9 @@ func open_crate(n,idx):
 	save_game()
 	panel_start("reveal","Eşya bulundu!", "Depo %02d  /  %d kutu kaldı" % [n+1,remaining])
 	label(content,item.name,32,Color(0.94,0.78,0.46))
-	label(content,"Kondisyon: %d%%   •   Tahmini satış: %s" % [int(item.cond),cash_text(sale_value(item))],23)
-	button(content,"Envantere al ve devam et",close_panel)
+	label(content,"Kondisyon: %d%%   •   Kategori: %s" % [int(item.cond),category(item)],23)
+	label(content,"Yük listene eklendi. Nakliye noktasına teslim etmeden satamazsın.",16)
+	button(content,"Yük listesine al ve devam et",close_panel)
 
 func show_inventory():
 	panel_start("inventory","Envanter","Eşyalarını yenile veya pazarda sat. Her işlem otomatik kaydedilir.")
@@ -682,21 +797,23 @@ func show_inventory():
 	for i in range(inventory.size()):
 		var idx = i
 		var item = inventory[idx]
-		label(content,item.name+"  /  %d%%  /  " % int(item.cond)+cash_text(sale_value(item)),17)
-		var cost = int(item.value*(100-item.cond)/100.0*0.24)+50
+		label(content,item.name+"  /  %d%%  /  " % int(item.cond)+(cash_text(sale_value(item)) if item.get("appraised",false) else "Ekspertiz bekliyor"),17)
+		var cost = repair_cost(item)
 		var row = HBoxContainer.new()
 		content.add_child(row)
-		button(row,"Tamir: "+cash_text(cost),func(): repair_item(idx),cash<cost or item.cond>=100)
-		button(row,"Sat: "+cash_text(sale_value(item)),func(): sell_item(idx))
+		button(row,"Ekspertiz: "+cash_text(appraisal_cost(item)),func(): appraise_item(idx),item.get("appraised",false) or cash<appraisal_cost(item))
+		button(row,"Tamir: "+cash_text(cost),func(): repair_item(idx),cash<cost or item.cond>=100 or item.get("fake",false))
+		button(row,"Sat: "+cash_text(sale_value(item)),func(): show_deal(idx))
 	button(content,"Geri dön",close_panel)
 
 func repair_item(idx):
 	if idx >= inventory.size():
 		return
 	var item = inventory[idx]
-	var cost = int(item.value*(100-item.cond)/100.0*0.24)+50
+	var cost = repair_cost(item)
 	if cash >= cost and item.cond < 100:
 		cash -= cost
+		expenses += cost
 		item.cond = 100
 		save_game()
 	show_inventory()
@@ -704,7 +821,9 @@ func repair_item(idx):
 func sell_item(idx):
 	if idx >= inventory.size():
 		return
-	cash += sale_value(inventory[idx])
+	var price = sale_value(inventory[idx])
+	cash += price
+	revenue += price
 	inventory.remove_at(idx)
 	sold += 1
 	reputation += 1
@@ -718,12 +837,14 @@ func show_market():
 		value += sale_value(item)
 	label(content,"Toplam satış teklifi: "+cash_text(value),25,Color(0.96,0.77,0.44))
 	button(content,"Eşyaları ayrı ayrı incele",show_inventory)
-	button(content,"Tümünü sat  •  "+cash_text(value),func(): cash+=value; sold+=inventory.size(); reputation+=inventory.size(); inventory.clear(); save_game(); show_market(),inventory.is_empty())
+	for cat in demand:
+		label(content,cat+"   /   %d%% talep" % int(demand[cat]*100),16)
+	button(content,"Tümünü sat  •  "+cash_text(value),func(): cash+=value; revenue+=value; sold+=inventory.size(); reputation+=inventory.size(); inventory.clear(); save_game(); show_market(),inventory.is_empty())
 	button(content,"Geri dön",close_panel)
 
 func show_day():
 	panel_start("day","Yeni gün","Açılmamış kutular ve bugünün ihaleleri kapanacak. Envanterin ve paran korunur.")
-	button(content,"Yeni güne geç",func(): day+=1; generate_lots(); refresh_props(); save_game(); close_panel(); refresh_hud(); toast("Yeni ihaleler hazır."))
+	button(content,"Yeni güne geç • 200 TL gider",func(): advance_day())
 	if cash < 1000 and inventory.is_empty():
 		button(content,"Nakliye işi +2000 TL",func(): cash+=2000; save_game(); show_day())
 	button(content,"Vazgeç",close_panel)
@@ -731,3 +852,336 @@ func show_day():
 func toast(text):
 	notice.text = text
 	toast_time = 3.5
+
+func status_text(v):
+	match v:
+		"open": return "AÇIK"
+		"owned": return "SENİN"
+		"cleared": return "BOŞALTILDI"
+		_: return "SATILDI"
+
+func set_panel_layout(is_menu):
+	panel.offset_left = -740 if is_menu else -400
+	panel.offset_right = -130 if is_menu else 400
+	panel.offset_top = -335 if is_menu else -350
+	panel.offset_bottom = 335 if is_menu else 350
+
+func build_cinematic():
+	cinematic = Camera3D.new()
+	add_child(cinematic)
+	cinematic.position = Vector3(30,9,22)
+	cinematic.look_at(Vector3(0,2,-4))
+	cinematic.fov = 58
+	cinematic.current = true
+	intro_cover = ColorRect.new()
+	ui.add_child(intro_cover)
+	intro_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	intro_cover.color = Color(0.025,0.033,0.04,1)
+	intro_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	intro_label = Label.new()
+	intro_cover.add_child(intro_label)
+	intro_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	intro_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	intro_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	intro_label.add_theme_font_size_override("font_size",43)
+	intro_label.add_theme_color_override("font_color",Color(0.94,0.79,0.53))
+	intro_label.text = "E M P I R E   S T U D I O\n\n[ Bir tuşa basarak geç ]"
+	audio_player = AudioStreamPlayer.new()
+	add_child(audio_player)
+
+func start_intro():
+	overlay = "intro"
+	intro_time = 0
+	panel.hide()
+	hud.hide()
+	crosshair.hide()
+	intro_cover.show()
+
+func finish_intro():
+	intro_cover.hide()
+	show_menu()
+	play_chime(220.0)
+
+func update_cinematic(delta):
+	if not cinematic:
+		return
+	if not started:
+		menu_clock += delta
+		cinematic.position = Vector3(24.0+sin(menu_clock*0.12)*8.0,7.2+sin(menu_clock*0.08)*1.5,19.0+cos(menu_clock*0.12)*5.0)
+		cinematic.look_at(Vector3(2.0,1.8,-3.0))
+	if overlay == "intro":
+		intro_time += delta
+		if intro_time < 1.8:
+			intro_cover.color.a = 1.0
+		elif intro_time < 4.7:
+			intro_label.text = "STORAGE EMPIRE\n\nHer kapının ardında bir fırsat."
+			intro_cover.color.a = clamp(1.0-(intro_time-1.8)*0.34,0.12,1.0)
+		else:
+			finish_intro()
+
+func play_chime(freq):
+	if not sound_enabled or not audio_player:
+		return
+	var wav = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = 22050
+	var bytes = PackedByteArray()
+	bytes.resize(8800)
+	for i in range(4400):
+		var t = float(i)/22050.0
+		var amp = sin(TAU*freq*t)*exp(-t*20)*0.16+sin(TAU*freq*2*t)*exp(-t*34)*0.035
+		bytes.encode_s16(i*2,int(amp*32760))
+	wav.data = bytes
+	audio_player.stream = wav
+	audio_player.play()
+
+func update_lighting():
+	var fraction = clamp((day_time-8.0)/12.0,0.0,1.0)
+	sun.rotation_degrees = Vector3(-32.0-20.0*sin(fraction*PI),-60+fraction*110,0)
+	sun.light_energy = lerp(1.55,0.46,fraction)
+	sun.light_color = Color(1,0.92,0.78).lerp(Color(1,0.59,0.37),fraction)
+	environment.ambient_light_energy = lerp(0.78,0.43,fraction)
+
+func cylinder(parent, pos, radius, height, material, rot = Vector3.ZERO):
+	var m = MeshInstance3D.new()
+	var mesh = CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 16
+	m.mesh = mesh
+	m.material_override = material
+	parent.add_child(m)
+	m.position = pos
+	m.rotation_degrees = rot
+	return m
+
+func service_building(x,z,w,d,title,kind):
+	box(world,Vector3(x,1.7,z-d/2),Vector3(w,3.4,0.3),materials.brick)
+	for side in [-1,1]:
+		box(world,Vector3(x+side*w/2,1.7,z),Vector3(0.3,3.4,d),materials.wall)
+	box(world,Vector3(x,3.5,z),Vector3(w+0.5,0.25,d+0.4),materials.roof)
+	box(world,Vector3(x,3.0,z+d/2),Vector3(w,0.8,0.35),materials.blue)
+	sign3d(world,title,Vector3(x,3.05,z+d/2+0.2),0.39)
+	var desk = box(world,Vector3(x,0.65,z-1.2),Vector3(w-1.7,1.3,0.9),materials.wood)
+	desk.set_meta("kind",kind)
+	desk.set_meta("label",title)
+	lamp(Vector3(x,3.25,z),3.4)
+	for i in range(3):
+		box(world,Vector3(x-w/2+0.7+i*1.4,1.65,z-d/2+0.25),Vector3(1.0,1.25,0.10),materials.glass,false)
+
+func make_vehicle(pos,col,truck=false):
+	var v = Node3D.new()
+	world.add_child(v)
+	v.position = pos
+	var length = 5.4 if truck else 4.4
+	box(v,Vector3(0,0.63,0),Vector3(1.95,0.70,length),col)
+	box(v,Vector3(0,1.31,-0.68 if truck else -0.25),Vector3(1.73,0.84,1.68),col)
+	box(v,Vector3(0,1.40,0.62 if truck else 0.68),Vector3(1.55,0.57,0.045),materials.glass,false)
+	box(v,Vector3(0,1.40,-1.53 if truck else -1.11),Vector3(1.55,0.57,0.045),materials.glass,false)
+	for side in [-1,1]:
+		box(v,Vector3(side*0.87,1.42,-0.30),Vector3(0.04,0.5,1.15),materials.glass,false)
+		for z in [-length*0.31,length*0.31]:
+			cylinder(v,Vector3(side*1.0,0.36,z),0.37,0.30,materials.rubber,Vector3(0,0,90))
+			cylinder(v,Vector3(side*1.17,0.36,z),0.19,0.04,materials.metal,Vector3(0,0,90))
+		box(v,Vector3(side*0.66,0.73,length/2+0.02),Vector3(0.36,0.17,0.04),materials.red,false)
+		box(v,Vector3(side*0.66,0.73,-length/2-0.02),Vector3(0.38,0.16,0.04),materials.white,false)
+	if truck:
+		var bed = box(v,Vector3(0,1.05,1.4),Vector3(1.7,0.17,1.85),materials.frame)
+		bed.set_meta("kind","cargo")
+		bed.set_meta("label","NAKLİYE / YÜK TESLİMİ")
+
+func make_tree(pos):
+	cylinder(world,pos+Vector3(0,1.15,0),0.16,2.3,materials.wood)
+	for i in range(3):
+		var m = MeshInstance3D.new()
+		var sphere = SphereMesh.new()
+		sphere.radius = 0.95-i*0.12
+		sphere.height = 1.8-i*0.14
+		sphere.radial_segments = 10
+		sphere.rings = 5
+		m.mesh = sphere
+		m.material_override = materials.grass
+		world.add_child(m)
+		m.position = pos+Vector3(sin(i*2.5)*0.5,2.4+i*0.40,cos(i*2.5)*0.4)
+
+func make_visitor(pos,shirt,offset):
+	var n = Node3D.new()
+	world.add_child(n)
+	n.position = pos
+	var body = mat(shirt,0.93)
+	var skin = mat(Color(0.65,0.46,0.35),0.9)
+	box(n,Vector3(0,1.13,0),Vector3(0.42,0.55,0.25),body,false)
+	var head = MeshInstance3D.new()
+	var sphere = SphereMesh.new()
+	sphere.radius = 0.145
+	sphere.height = 0.31
+	head.mesh = sphere
+	head.material_override = skin
+	n.add_child(head)
+	head.position.y = 1.62
+	var limbs = []
+	for side in [-1,1]:
+		limbs.append(box(n,Vector3(side*0.115,0.70,0),Vector3(0.16,0.62,0.18),materials.blue,false))
+		limbs.append(box(n,Vector3(side*0.29,1.12,0),Vector3(0.13,0.5,0.15),body,false))
+	visitors.append({"node":n,"base":pos,"offset":offset,"limbs":limbs})
+
+func animate_visitors(_delta):
+	var t = Time.get_ticks_msec()*0.001
+	for visitor in visitors:
+		var phase = t*0.33+visitor.offset
+		var n = visitor.node
+		n.position = visitor.base+Vector3(sin(phase)*2.4,0,cos(phase)*1.1)
+		n.rotation.y = atan2(cos(phase)*2.4,-sin(phase)*1.1)
+		for j in range(visitor.limbs.size()):
+			visitor.limbs[j].rotation.x = sin(t*5.0+float(j%2)*PI+float(j/2)*PI)*0.19
+
+func expand_world():
+	box(world,Vector3(0,0.012,25),Vector3(92,0.025,23),materials.asphalt,false)
+	for i in range(-8,9):
+		box(world,Vector3(i*4.1,0.04,29),Vector3(0.12,0.04,5.6),materials.white,false)
+	service_building(-37,6,11,9,"TAMİR ATÖLYESİ","workshop")
+	service_building(37,20,13,10,"YÖNETİM OFİSİ","office")
+	var loading = box(world,Vector3(-19,0.18,22),Vector3(8,0.36,7),materials.ground)
+	loading.set_meta("kind","cargo")
+	loading.set_meta("label","YÜKLEME ALANI")
+	sign3d(world,"NAKLİYE / B BLOK",Vector3(-19,2.7,20),0.41)
+	make_vehicle(Vector3(-19,0.4,22),materials.blue,true)
+	make_vehicle(Vector3(-8,0.02,32),materials.red)
+	make_vehicle(Vector3(0,0.02,32),materials.white)
+	make_vehicle(Vector3(8,0.02,32),materials.metal)
+	for side in [-1,1]:
+		for n in range(8):
+			make_tree(Vector3(side*48,0,-32+n*10))
+		for n in range(3):
+			var px = side*(23+n*9)
+			var pz = -24-float(n%2)*7
+			var height = 7.0+world_rng.randf_range(0,5)
+			box(world,Vector3(px,height/2,pz),Vector3(7.4,height,9),materials.brick)
+			for row in range(int(height/2)):
+				for col in range(3):
+					box(world,Vector3(px-2.5+col*2.5,1.3+row*2,pz+4.52),Vector3(1.45,1.0,0.04),materials.glass,false)
+	for n in range(7):
+		var px = -42+n*14
+		cylinder(world,Vector3(px,3.0,14),0.08,6.0,materials.frame)
+		box(world,Vector3(px,6.0,14),Vector3(1.5,0.12,0.25),materials.frame,false)
+		lamp(Vector3(px,5.84,14),1.4)
+	make_visitor(Vector3(-12,0,4),Color(0.47,0.28,0.20),0.4)
+	make_visitor(Vector3(5,0,5),Color(0.20,0.34,0.43),2.0)
+	make_visitor(Vector3(28,0,9),Color(0.35,0.37,0.22),4.0)
+	make_visitor(Vector3(-32,0,15),Color(0.40,0.25,0.30),5.0)
+
+func show_map():
+	panel_start("map","Sanayi bölgesi","Sahada yürüyerek tüm noktaları ziyaret edebilirsin.")
+	var text = "KUZEY\n\n"
+	for n in range(UNIT_COUNT):
+		text += "%02d  %s   •   %s\n" % [n+1,ZONES[n],status_text(lots[n].status)]
+	text += "\nBATI: Tamir atölyesi (-37, 6)\nDOĞU: İkinci el pazarı (34, -3)\nGÜNEY: Nakliye (-19, 22) ve yönetim (37, 20)\n\nKonumun: %d, %d" % [int(player.position.x),int(player.position.z)]
+	label(content,text,19)
+	button(content,"Geri dön",close_panel)
+
+func show_cargo():
+	panel_start("cargo","Nakliye ve yükleme","Bulduğun eşyaları burada satış envanterine aktar.")
+	label(content,"%d eşya yük listesinde" % cargo.size(),27,Color(0.94,0.78,0.46))
+	for item in cargo:
+		label(content,item.name+"  •  "+category(item),16)
+	button(content,"Yükü teslim et  •  "+cash_text(40*cargo.size()),deliver_cargo,cargo.is_empty() or cash<40*cargo.size())
+	button(content,"Geri dön",close_panel)
+
+func deliver_cargo():
+	var cost = 40*cargo.size()
+	if cargo.is_empty() or cash<cost:
+		return
+	cash -= cost
+	expenses += cost
+	inventory.append_array(cargo)
+	cargo.clear()
+	save_game()
+	play_chime(540.0)
+	show_cargo()
+	toast("Yük satış envanterine aktarıldı.")
+
+func appraisal_cost(item):
+	return max(30,int(item.value*0.035*(1.0-expert*0.25)))
+
+func repair_cost(item):
+	return int(item.value*(100-item.cond)/100.0*0.24*(1.0-repair_skill*0.15))+50
+
+func appraise_item(idx):
+	var item = inventory[idx]
+	var cost = appraisal_cost(item)
+	if item.get("appraised",false) or cash<cost:
+		return
+	cash -= cost
+	expenses += cost
+	item.appraised = true
+	save_game()
+	show_inventory()
+	toast("Taklit ürün tespit edildi!" if item.get("fake",false) else "Ekspertiz tamamlandı.")
+
+func show_deal(idx):
+	var item = inventory[idx]
+	var fair = sale_value(item)
+	panel_start("deal","Alıcıyla pazarlık",category(item)+"  /  "+item.name)
+	label(content,"Hızlı alım teklifi: "+cash_text(fair),24,Color(0.94,0.78,0.46))
+	if item.get("appraised",false) and item.get("fake",false):
+		label(content,"Taklit ürün — gerçek değeri çok daha düşük.",17,Color(0.95,0.53,0.42))
+	button(content,"Teklifi kabul et",func(): sell_item(idx))
+	button(content,"%12 daha yüksek fiyat iste",func(): negotiate(idx,fair))
+	button(content,"Geri dön",show_inventory)
+
+func negotiate(idx,fair):
+	if rng.randf()<0.46+dealer*0.10:
+		var amount = int(fair*1.12)
+		cash += amount
+		revenue += amount
+		inventory.remove_at(idx)
+		sold += 1
+		reputation += 2
+		save_game()
+		show_inventory()
+		toast("Pazarlık başarılı! "+cash_text(amount))
+	else:
+		panel_start("refused","Alıcı reddetti","Alıcı pazarlığı kabul etmedi. Eşya sende kalıyor.")
+		button(content,"Envantere dön",show_inventory)
+
+func show_business():
+	panel_start("business","İşletme merkezi","Kariyerini büyüt ve maliyetlerini kontrol et.")
+	label(content,"Toplam satış: "+cash_text(revenue)+"  /  Gider: "+cash_text(expenses),21)
+	label(content,"Net işlem sonucu: "+cash_text(revenue-expenses)+"\nDepo: %d   •   Satış: %d" % [won,sold],18)
+	label(content,"İtibar rütbesi: "+("Depo imparatoru" if reputation>=70 else "Profesyonel" if reputation>=25 else "Yeni avcı"),19)
+	for opt in [["expert","Ekspertiz eğitimi",expert,1800],["repair","Tamir ekipmanı",repair_skill,2200],["dealer","Alıcı bağlantıları",dealer,2600]]:
+		var k = opt[0]
+		var lv = opt[2]
+		var cost = int(opt[3]*pow(1.6,lv))
+		button(content,"%s  %d/3  •  %s" % [opt[1],lv,cash_text(cost)],func(): buy_upgrade(k,cost),lv>=3 or cash<cost)
+	label(content,"Nakliye bekleyen eşya: %d" % cargo.size(),18)
+	button(content,"Geri dön",close_panel)
+
+func buy_upgrade(k,cost):
+	if cash<cost:
+		return
+	match k:
+		"expert": expert += 1
+		"repair": repair_skill += 1
+		"dealer": dealer += 1
+	cash -= cost
+	expenses += cost
+	save_game()
+	show_business()
+	toast("İşletme geliştirildi.")
+
+func advance_day():
+	var paid = min(cash,200)
+	cash -= paid
+	expenses += paid
+	day += 1
+	day_time = 8.0
+	generate_lots()
+	player.position = Vector3(0,0.05,7.5)
+	player.velocity = Vector3.ZERO
+	refresh_props()
+	save_game()
+	close_panel()
+	refresh_hud()
+	toast("Yeni ihaleler hazır.")
