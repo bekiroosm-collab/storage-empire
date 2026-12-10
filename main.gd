@@ -297,6 +297,8 @@ func build_world():
 	sign3d(world,"E  •  SATIŞ NOKTASI",Vector3(34,1.75,-3.2),0.22)
 	lamp(Vector3(34,2.95,-3.4),4.0)
 	for n in range(12):
+		if n<4 or n==5 or n==6:
+			continue
 		box(world,Vector3(-26+n*4.6,1.2,19),Vector3(0.15,2.4,0.15),materials.frame)
 		if n < 11:
 			box(world,Vector3(-23.7+n*4.6,1.0,19),Vector3(4.6,0.12,0.12),materials.frame)
@@ -418,7 +420,7 @@ func _physics_process(delta):
 		return
 	if drive_mode:
 		var input = input_vector() if overlay=="" else Vector2.ZERO
-		drive_tick(delta,input,Input.is_physical_key_pressed(KEY_SPACE) and overlay=="")
+		drive_tick(delta,input,overlay!="" or Input.is_physical_key_pressed(KEY_SPACE))
 		return
 	var moving = overlay == ""
 	var v = input_vector() if moving else Vector2.ZERO
@@ -493,6 +495,7 @@ func _unhandled_input(event):
 				KEY_V: toggle_drive()
 				KEY_C: switch_drive_camera()
 				KEY_T: recover_pickup()
+				KEY_L: open_truck_cargo()
 
 func find_target():
 	target = null
@@ -511,7 +514,9 @@ func find_target():
 		else:
 			prompt.text = "[E]   "+str(target.get_meta("label","İKİNCİ EL SATIŞ"))
 	else:
-		prompt.text = "[TAB] İhale   [I] Envanter   [G] Harita   [J] İşletme   [Q] Mağaza"
+		prompt.text = "[TAB] İhale   [G] Harita   [I] Envanter   [V] Araç   [L] Yük"
+	if player.position.distance_to(pickup.position)<4.8:
+		prompt.text = "[V] Pickup’a bin  •  [L] Yük işlemleri  •  [R] Yükle"
 	if not carried_item.is_empty():
 		prompt.text += "   •   ELİNDE: "+str(carried_item.name)
 
@@ -838,14 +843,14 @@ func show_menu():
 
 func show_help():
 	panel_start("help","Saha rehberi","Depo satın al, kutuları aç, yükleme alanına teslim et ve değerinde sat.")
-	label(content,"WASD • Yürü / Shift • Koş / Fare • Bak / E • Etkileşim\nTAB • İhaleler / I • Envanter / M • Pazar / J • İşletme\nG • Harita / N • Yeni gün / F • El feneri / F11 • Tam ekran")
+	label(content,"WASD • Yürü / Shift • Koş / Fare • Bak / E • Etkileşim\nTAB • İhaleler / I • Envanter / M • Pazar / J • İşletme\nG • Harita / N • Yeni gün / F • El feneri / F11 • Tam ekran\nV • Araca bin/in / C • Kamera / Space • Fren\nR • Yükle / L • Yük işlemleri / T • Çekici")
 	button(content,"Ana menü",show_menu)
 
 func show_pause():
 	panel_start("pause","Mola","Kariyerin otomatik kaydediliyor.")
 	button(content,"Devam et",close_panel)
 	button(content,"Grafik ayarları",show_settings)
-	button(content,"Kaydet ve ana menü",func(): save_game(); started=false; show_menu())
+	button(content,"Kaydet ve ana menü",return_to_menu)
 	button(content,"Kaydet ve çık",func(): save_game(); get_tree().quit())
 
 func show_settings():
@@ -1795,7 +1800,10 @@ func drive_tick(delta,input: Vector2,brake: bool):
 	refresh_hud()
 
 func update_engine():
-	if not sound_enabled or not is_instance_valid(engine_audio):
+	if not is_instance_valid(engine_audio):
+		return
+	if not sound_enabled:
+		engine_audio.stop()
 		return
 	if not engine_audio.playing:
 		engine_audio.play()
@@ -1845,7 +1853,7 @@ func refresh_cargo_models():
 		cargo_models.append(node)
 
 func near_unload():
-	return pickup.position.distance_to(DEPOT_POS)<12.0 or pickup.position.distance_to(DELIVERY_POS)<14.0
+	return (pickup.position.distance_to(DEPOT_POS)<12.0 or pickup.position.distance_to(DELIVERY_POS)<14.0) and (drive_mode or player.position.distance_to(pickup.position)<18.0)
 
 func show_fuel():
 	panel_start("fuel","EMPIRE AKARYAKIT","Motorin • 32 TL / litre  /  Depo 60 L")
@@ -1870,7 +1878,7 @@ func refuel(amount,cost):
 
 func show_garage():
 	panel_start("garage","ARAÇ SERVİSİ","Motor, kaporta ve yürüyen aksam.")
-	var cost = int((100-vehicle_condition)*22)
+	var cost = int(ceil((100-vehicle_condition)*22))
 	label(content,"Araç kondisyonu: %d%%" % int(vehicle_condition),24)
 	button(content,"Tamir et  •  "+cash_text(cost),func(): repair_pickup(cost),cash<cost or cost==0 or pickup.position.distance_to(GARAGE_POS)>14)
 	label(content,"Aracı servisin önüne park et.")
@@ -1973,3 +1981,20 @@ func build_town():
 	sign3d(world,"SANAYİ  /  DEPO SAHASI",Vector3(0,3.8,46),0.48)
 	sign3d(world,"ÇARŞI  →",Vector3(74,2.7,-60),0.42)
 	sign3d(world,"SERVİS  ←",Vector3(-73,2.7,65),0.42)
+
+func open_truck_cargo():
+	if drive_mode:
+		toast("Yük işlemi için aracı durdur ve in.")
+		return
+	if player.position.distance_to(pickup.position)>6.5:
+		toast("Önce pickup’a yaklaş.")
+		return
+	show_cargo()
+
+func return_to_menu():
+	if drive_mode:
+		drive_speed = 0
+		exit_pickup()
+	save_game()
+	started = false
+	show_menu()
