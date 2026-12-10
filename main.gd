@@ -627,8 +627,8 @@ func new_lot(n):
 		if rng.randf()<0.72 and not pool.is_empty():
 			c = pool[rng.randi_range(0,pool.size()-1)]
 		if rng.randf()<0.14:
-		c = ["Karışık hurda",50,350,"junk"]
-	if c[1]>=3500 and rng.randf()>0.16+float(n)*0.08:
+			c = ["Karışık hurda",50,350,"junk"]
+		if c[1]>=3500 and rng.randf()>0.16+float(n)*0.08:
 			c = CATALOG[rng.randi_range(0,4)]
 		items.append({"name":c[0],"value":rng.randi_range(c[1],c[2]),"cond":rng.randi_range(30,100),"opened":false,"type":c[3],"appraised":false,"fake":c[1]>=3500 and rng.randf()<0.12})
 	var total = 0
@@ -989,7 +989,7 @@ func show_auctions():
 	for i in range(lots.size()):
 		var idx = i
 		var lot = lots[idx]
-		button(content,"%02d  •  %s  •  %s  •  %s" % [idx+1,ZONES[idx],cash_text(max(lot.start,lot.get("bid",0))),status_text(lot.status)],func(): show_auction(idx))
+		button(content,"%03d  •  %s  •  %s  •  %s" % [idx+101,ZONES[idx],cash_text(max(lot.start,lot.get("bid",0))),status_text(lot.status)],func(): show_auction(idx))
 	button(content,"Geri dön",close_panel)
 
 func show_auction(idx):
@@ -1011,7 +1011,7 @@ func show_auction(idx):
 	speak("auction_start","İhale başladı. Tekliflerinizi alalım.",3.5)
 
 func render_auction():
-	panel_start("auction","Depo %02d  /  %s" % [auction_index+1,ZONES[auction_index]],"Görünür ipucu: "+str(lots[auction_index].get("clue","Karışık eşya"))+". Teklifler gerçek değer garantisi değildir.")
+	panel_start("auction","Depo %03d  /  %s" % [auction_index+101,ZONES[auction_index]],"Görünür ipucu: "+str(lots[auction_index].get("clue","Karışık eşya"))+". Teklifler gerçek değer garantisi değildir.")
 	label(content,THEMES[auction_index]+"  /  Doluluk: "+["Az","Orta","Yoğun"][int(lots[auction_index].get("fill",1))],17)
 	label(content,"MEVCUT TEKLİF   "+cash_text(bid_price),29,Color(0.96,0.77,0.44))
 	for r in rival_roster:
@@ -1085,7 +1085,7 @@ func open_crate(n,idx):
 		reputation += 2
 		clear_lot_decor(n)
 	save_game()
-	panel_start("reveal","Eşya bulundu!", "Depo %02d  /  %d kutu kaldı" % [n+1,remaining])
+	panel_start("reveal","Eşya bulundu!", "Depo %03d  /  %d eşya kaldı" % [n+101,remaining])
 	label(content,item.name,32,Color(0.94,0.78,0.46))
 	add_item_preview(item)
 	label(content,"Kondisyon: %d%%   •   Kategori: %s" % [int(item.cond),category(item)],23)
