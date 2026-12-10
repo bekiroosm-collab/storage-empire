@@ -50,6 +50,15 @@ var torch: SpotLight3D
 var sun: DirectionalLight3D
 var environment: Environment
 var started = false
+var carried_item = {}
+var held_node: Node3D
+var shop_stock = []
+var shop_level = 0
+var shop_visuals = []
+var objective_label: Label
+var hud_tick = 0.0
+var menu_backdrop: ColorRect
+var prop_alias = {"chair":"chair","tv":"tv","radio":"radio","tool":"tool","crate":"crate","watch":"watch","art":"art","book":"book","tech":"tech","camera":"camera","collect":"collect"}
 const UNIT_COUNT = 6
 const ZONES = ["Mahalle","Ev eşyası","Elektronik","Atölye","Koleksiyon","Premium"]
 var cinematic: Camera3D
@@ -86,6 +95,8 @@ func _ready():
 	build_world()
 	build_player()
 	build_ui()
+	refresh_held()
+	refresh_shop()
 	build_cinematic()
 	show_menu()
 	start_intro()
@@ -188,6 +199,15 @@ func build_world():
 	skymat.ground_bottom_color = Color(0.16,0.17,0.19)
 	sky.sky_material = skymat
 	environment.sky = sky
+	var hdri_path = "res://assets/sky.hdr"
+	if ResourceLoader.exists(hdri_path):
+		var panorama = PanoramaSkyMaterial.new()
+		panorama.panorama = load(hdri_path)
+		sky.sky_material = panorama
+	environment.ssil_enabled = true
+	environment.fog_enabled = true
+	environment.fog_density = 0.0025
+	environment.fog_light_color = Color(0.61,0.68,0.71)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_energy = 0.75
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
@@ -261,6 +281,7 @@ func build_world():
 	sign3d(world,"STORAGE EMPIRE",Vector3(0,5.0,-0.75),0.65)
 	sign3d(world,"İHALE SAHASI  /  A BLOK",Vector3(0,4.5,-0.75),0.24)
 	expand_world()
+	detail_world()
 	refresh_props()
 	update_lighting()
 
@@ -366,6 +387,8 @@ func _physics_process(delta):
 		v = v.normalized()
 	var direction = player.transform.basis * Vector3(v.x,0,v.y)
 	var speed = 6.7 if Input.is_physical_key_pressed(KEY_SHIFT) else 3.7
+	if not carried_item.is_empty():
+		speed *= 0.78
 	player.velocity.x = move_toward(player.velocity.x,direction.x*speed,delta*20)
 	player.velocity.z = move_toward(player.velocity.z,direction.z*speed,delta*20)
 	if not player.is_on_floor():
@@ -385,6 +408,10 @@ func _process(delta):
 		day_time = min(20.0,day_time+delta*0.009)
 		update_lighting()
 		animate_visitors(delta)
+		hud_tick += delta
+		if hud_tick>0.25:
+			hud_tick = 0
+			refresh_hud()
 	if toast_time > 0:
 		toast_time -= delta
 		if toast_time <= 0:
@@ -420,6 +447,8 @@ func _unhandled_input(event):
 				KEY_TAB: show_auctions()
 				KEY_J: show_business()
 				KEY_G: show_map()
+				KEY_R: drop_to_load()
+				KEY_Q: show_shop()
 
 func find_target():
 	target = null
@@ -434,11 +463,13 @@ func find_target():
 		if k == "door":
 			prompt.text = "[E]   DEPO İHALESİ"
 		elif k == "crate":
-			prompt.text = "[E]   KUTUYU AÇ" if lots[target.get_meta("index")].status == "owned" else "Bu depo sana ait değil."
+			prompt.text = "[E]   KUTUYU AÇ / EŞYAYI AL" if lots[target.get_meta("index")].status == "owned" else "Bu depo sana ait değil."
 		else:
 			prompt.text = "[E]   "+str(target.get_meta("label","İKİNCİ EL SATIŞ"))
 	else:
-		prompt.text = "[TAB] İhale   [I] Envanter   [M] Pazar   [J] İşletme   [G] Harita   [N] Gün"
+		prompt.text = "[TAB] İhale   [I] Envanter   [G] Harita   [J] İşletme   [Q] Mağaza"
+	if not carried_item.is_empty():
+		prompt.text += "   •   ELİNDE: "+str(carried_item.name)
 
 func interact():
 	if not is_instance_valid(target):
@@ -449,7 +480,12 @@ func interact():
 		"market": show_market()
 		"workshop": show_inventory()
 		"office": show_business()
-		"cargo": show_cargo()
+		"cargo":
+			if not carried_item.is_empty():
+				drop_to_load()
+			else:
+				show_cargo()
+		"shop": show_shop()
 
 func unit_x(n):
 	return (float(n)-2.5)*8.0
@@ -503,7 +539,7 @@ func sale_value(item):
 func save_game():
 	var f = FileAccess.open(SAVE,FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"sound":sound_enabled}))
+		f.store_string(JSON.stringify({"cash":cash,"day":day,"rep":reputation,"sold":sold,"won":won,"inventory":inventory,"lots":lots,"market":market,"demand":demand,"day_time":day_time,"expenses":expenses,"revenue":revenue,"expert":expert,"repair_skill":repair_skill,"dealer":dealer,"cargo":cargo,"held":carried_item,"shop_stock":shop_stock,"shop_level":shop_level,"sound":sound_enabled}))
 
 func load_game():
 	if not FileAccess.file_exists(SAVE):
@@ -529,6 +565,9 @@ func load_game():
 		repair_skill = int(d.get("repair_skill",0))
 		dealer = int(d.get("dealer",0))
 		cargo = d.get("cargo",[])
+		carried_item = d.get("held",{})
+		shop_stock = d.get("shop_stock",[])
+		shop_level = int(d.get("shop_level",0))
 		sound_enabled = bool(d.get("sound",true))
 
 func cash_text(v):
@@ -575,6 +614,11 @@ func build_ui():
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(root)
+	menu_backdrop = ColorRect.new()
+	root.add_child(menu_backdrop)
+	menu_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_backdrop.color = Color(0.015,0.02,0.025,0.36)
+	menu_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud = Label.new()
 	root.add_child(hud)
 	hud.position = Vector2(34,24)
@@ -582,6 +626,13 @@ func build_ui():
 	hud.add_theme_color_override("font_color",Color(1,0.9,0.68))
 	hud.add_theme_constant_override("outline_size",7)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	objective_label = Label.new()
+	root.add_child(objective_label)
+	objective_label.position = Vector2(34,102)
+	objective_label.add_theme_font_size_override("font_size",17)
+	objective_label.add_theme_color_override("font_color",Color(0.93,0.83,0.65))
+	objective_label.add_theme_constant_override("outline_size",6)
+	objective_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var cross = Label.new()
 	crosshair = cross
 	root.add_child(cross)
@@ -636,12 +687,16 @@ func build_ui():
 
 func refresh_hud():
 	if hud:
-		hud.text = "STORAGE EMPIRE     |     GÜN %d\n%s   •   İtibar %d   •   %d eşya" % [day,cash_text(cash),reputation,inventory.size()]
+		hud.text = "GÜN %02d   /   %02d:%02d\n%s    •    İtibar %d" % [day,int(day_time),int(fmod(day_time,1.0)*60),cash_text(cash),reputation]
+	if objective_label:
+		objective_label.text = "HEDEF  /  "+objective_text()
 
 func panel_start(id, title, subtitle):
 	overlay = id
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	panel.visible = true
+	menu_backdrop.show()
+	objective_label.hide()
 	set_panel_layout(id=="menu")
 	hud.visible = id!="menu" and started
 	crosshair.visible = false
@@ -659,6 +714,8 @@ func close_panel():
 		return
 	overlay = ""
 	panel.hide()
+	menu_backdrop.hide()
+	objective_label.show()
 	camera.current = true
 	hud.show()
 	crosshair.show()
@@ -668,14 +725,14 @@ func show_menu():
 	if cinematic:
 		cinematic.current = true
 	panel_start("menu","STORAGE\nEMPIRE","DEPO AVCILIĞI  /  TİCARET SİMÜLASYONU")
-	title_label.add_theme_font_size_override("font_size",76)
+	title_label.add_theme_font_size_override("font_size",82)
 	label(content,"Her kapının ardında başka bir hikâye.",21,Color(0.90,0.78,0.56))
 	label(content,"GÜN %d   •   %s   •   İTİBAR %d" % [day,cash_text(cash),reputation],16)
 	button(content,"KARİYERE DEVAM ET" if day > 1 or won > 0 else "YENİ KARİYERE BAŞLA",func(): started=true; close_panel(); toast("TAB: ihaleler  /  G: harita"))
 	button(content,"Grafik ve ses ayarları",show_settings)
 	button(content,"Oynanış rehberi",show_help)
 	button(content,"Oyundan çık",func(): get_tree().quit())
-	label(content,"EARLY ACCESS  /  v0.2  •  INDUSTRIAL DISTRICT",12)
+	label(content,"EARLY ACCESS  /  v0.3  •  TRADE & PROPERTY",12)
 
 func show_help():
 	panel_start("help","Saha rehberi","Depo satın al, kutuları aç, yükleme alanına teslim et ve değerinde sat.")
@@ -768,9 +825,13 @@ func open_crate(n,idx):
 	var lot = lots[n]
 	if lot.status != "owned" or lot.items[idx].opened:
 		return
+	if not carried_item.is_empty():
+		toast("Önce elindeki eşyayı nakliye alanına bırak. [G] Harita")
+		return
 	var item = lot.items[idx]
 	item.opened = true
-	cargo.append(item.duplicate(true))
+	carried_item = item.duplicate(true)
+	refresh_held()
 	play_chime(740.0)
 	var key = str(n)+":"+str(idx)
 	if prop_nodes.has(key):
@@ -787,8 +848,8 @@ func open_crate(n,idx):
 	panel_start("reveal","Eşya bulundu!", "Depo %02d  /  %d kutu kaldı" % [n+1,remaining])
 	label(content,item.name,32,Color(0.94,0.78,0.46))
 	label(content,"Kondisyon: %d%%   •   Kategori: %s" % [int(item.cond),category(item)],23)
-	label(content,"Yük listene eklendi. Nakliye noktasına teslim etmeden satamazsın.",16)
-	button(content,"Yük listesine al ve devam et",close_panel)
+	label(content,"Eşyayı eline aldın. Mavi nakliye aracına yürü, [E] veya yakınında [R] ile yükle.",16)
+	button(content,"Eşyayı taşı",close_panel)
 
 func show_inventory():
 	panel_start("inventory","Envanter","Eşyalarını yenile veya pazarda sat. Her işlem otomatik kaydedilir.")
@@ -804,6 +865,7 @@ func show_inventory():
 		button(row,"Ekspertiz: "+cash_text(appraisal_cost(item)),func(): appraise_item(idx),item.get("appraised",false) or cash<appraisal_cost(item))
 		button(row,"Tamir: "+cash_text(cost),func(): repair_item(idx),cash<cost or item.cond>=100 or item.get("fake",false))
 		button(row,"Sat: "+cash_text(sale_value(item)),func(): show_deal(idx))
+		button(content,"Dükkânda sergile",func(): stock_item(idx),shop_level==0 or shop_stock.size()>=shop_level*6)
 	button(content,"Geri dön",close_panel)
 
 func repair_item(idx):
@@ -837,6 +899,7 @@ func show_market():
 		value += sale_value(item)
 	label(content,"Toplam satış teklifi: "+cash_text(value),25,Color(0.96,0.77,0.44))
 	button(content,"Eşyaları ayrı ayrı incele",show_inventory)
+	button(content,"Kendi dükkânım",show_shop)
 	for cat in demand:
 		label(content,cat+"   /   %d%% talep" % int(demand[cat]*100),16)
 	button(content,"Tümünü sat  •  "+cash_text(value),func(): cash+=value; revenue+=value; sold+=inventory.size(); reputation+=inventory.size(); inventory.clear(); save_game(); show_market(),inventory.is_empty())
@@ -1072,17 +1135,17 @@ func expand_world():
 	make_visitor(Vector3(-32,0,15),Color(0.40,0.25,0.30),5.0)
 
 func show_map():
-	panel_start("map","Sanayi bölgesi","Sahada yürüyerek tüm noktaları ziyaret edebilirsin.")
-	var text = "KUZEY\n\n"
-	for n in range(UNIT_COUNT):
-		text += "%02d  %s   •   %s\n" % [n+1,ZONES[n],status_text(lots[n].status)]
-	text += "\nBATI: Tamir atölyesi (-37, 6)\nDOĞU: İkinci el pazarı (34, -3)\nGÜNEY: Nakliye (-19, 22) ve yönetim (37, 20)\n\nKonumun: %d, %d" % [int(player.position.x),int(player.position.z)]
-	label(content,text,19)
+	panel_start("map","SANAYİ BÖLGESİ","Tesis haritası  /  renkler depo durumunu gösterir")
+	var map = DistrictMap.new()
+	map.custom_minimum_size = Vector2(720,450)
+	map.game = self
+	content.add_child(map)
+	label(content,"Altın: sen   •   Yeşil: açık ihale   •   Mavi: satın alındı   •   Gri: kapalı",15)
 	button(content,"Geri dön",close_panel)
 
 func show_cargo():
 	panel_start("cargo","Nakliye ve yükleme","Bulduğun eşyaları burada satış envanterine aktar.")
-	label(content,"%d eşya yük listesinde" % cargo.size(),27,Color(0.94,0.78,0.46))
+	label(content,"%d eşya araçta • %d eşya elinde" % [cargo.size(),0 if carried_item.is_empty() else 1],27,Color(0.94,0.78,0.46))
 	for item in cargo:
 		label(content,item.name+"  •  "+category(item),16)
 	button(content,"Yükü teslim et  •  "+cash_text(40*cargo.size()),deliver_cargo,cargo.is_empty() or cash<40*cargo.size())
@@ -1156,6 +1219,7 @@ func show_business():
 		var cost = int(opt[3]*pow(1.6,lv))
 		button(content,"%s  %d/3  •  %s" % [opt[1],lv,cash_text(cost)],func(): buy_upgrade(k,cost),lv>=3 or cash<cost)
 	label(content,"Nakliye bekleyen eşya: %d" % cargo.size(),18)
+	button(content,"Dükkân yatırımı",show_shop)
 	button(content,"Geri dön",close_panel)
 
 func buy_upgrade(k,cost):
@@ -1172,11 +1236,15 @@ func buy_upgrade(k,cost):
 	toast("İşletme geliştirildi.")
 
 func advance_day():
+	if not carried_item.is_empty():
+		toast("Yeni günden önce elindeki eşyayı yükle.")
+		return
 	var paid = min(cash,200)
 	cash -= paid
 	expenses += paid
 	day += 1
 	day_time = 8.0
+	settle_shop_day()
 	generate_lots()
 	player.position = Vector3(0,0.05,7.5)
 	player.velocity = Vector3.ZERO
@@ -1185,3 +1253,201 @@ func advance_day():
 	close_panel()
 	refresh_hud()
 	toast("Yeni ihaleler hazır.")
+
+func objective_text():
+	if not carried_item.is_empty():
+		return "Eşyayı nakliye aracına yükle (-19,22)"
+	if cargo.size()>0:
+		return "Nakliye alanında yükünü teslim et"
+	if inventory.size()>0:
+		return "Pazarda sat veya dükkânda sergile"
+	return "Bir depo ihalesi kazan [TAB]"
+
+func refresh_held():
+	if is_instance_valid(held_node):
+		held_node.queue_free()
+		held_node = null
+	if carried_item.is_empty() or not camera:
+		return
+	held_node = Node3D.new()
+	camera.add_child(held_node)
+	held_node.position = Vector3(0.32,-0.40,-0.90)
+	held_node.rotation_degrees = Vector3(-8,12,4)
+	var alias = prop_alias.get(str(carried_item.get("type","crate")),"crate")
+	if not imported(held_node,alias,Vector3.ZERO,0.48):
+		if not imported(held_node,"cardboard_box_01",Vector3.ZERO,0.48):
+			box(held_node,Vector3(0,0.19,0),Vector3(0.48,0.38,0.45),materials.box,false)
+
+func drop_to_load():
+	if carried_item.is_empty():
+		return
+	if player.global_position.distance_to(Vector3(-19,0.4,22))>6.5:
+		toast("Nakliye aracına yaklaş. Harita [G]")
+		return
+	cargo.append(carried_item.duplicate(true))
+	carried_item.clear()
+	refresh_held()
+	save_game()
+	refresh_hud()
+	play_chime(490.0)
+	toast("Eşya araca yüklendi. E ile teslim işlemleri.")
+
+func detail_world():
+	service_building(35,-17,12,9,"EMPIRE MAĞAZA","shop")
+	for row in range(3):
+		var sx = 31.5+row*3.5
+		for side in [-1,1]:
+			for end in [-1,1]:
+				box(world,Vector3(sx+side*0.88,0.95,-19+end*0.40),Vector3(0.08,1.9,0.08),materials.frame)
+		for h in [0.12,0.82,1.55]:
+			box(world,Vector3(sx,h,-19),Vector3(1.85,0.09,0.95),materials.wood)
+	for n in range(5):
+		var px = -42+n*4
+		imported(world,"pallet",Vector3(px,0,-9),1.3)
+		imported(world,"barrel",Vector3(px,0,-11.8),0.95)
+	for n in range(UNIT_COUNT):
+		var x = unit_x(n)
+		sign3d(world,ZONES[n].to_upper(),Vector3(x,3.15,-0.71),0.21)
+		box(world,Vector3(x,0.04,0.5),Vector3(6.6,0.06,0.22),materials.yellow,false)
+		imported(world,"pallet",Vector3(x+2.0,0.04,-9.7),1.2)
+	for n in range(6):
+		var xx = -40+n*14
+		box(world,Vector3(xx,0.1,15.8),Vector3(5,0.2,1.6),materials.ground)
+		imported(world,"bench",Vector3(xx,0.2,15.8),1.9)
+	for i in range(7):
+		var x = -45+i*15.0
+		var z = -38.0
+		var h = 5.0+float(i%3)*3.2
+		box(world,Vector3(x,h*0.5,z),Vector3(10,h,8),materials.wall)
+		box(world,Vector3(x,h+0.12,z),Vector3(10.4,0.24,8.4),materials.roof)
+		for j in range(int(h/2)):
+			for k in range(4):
+				box(world,Vector3(x-3.7+k*2.45,1.3+j*2,z+4.02),Vector3(1.5,1.15,0.05),materials.glass,false)
+	for i in range(12):
+		box(world,Vector3(-43+i*7.5,0.035,37),Vector3(3.8,0.05,0.12),materials.white,false)
+
+func show_shop():
+	panel_start("shop","EMPIRE MAĞAZA","Ürünlerini raflara yerleştir. Yeni gün başladığında müşteriler talebe göre alışveriş yapar.")
+	if shop_level==0:
+		label(content,"Kiralık dükkân • 7.500 TL açılış maliyeti",25,Color(0.94,0.78,0.46))
+		button(content,"Dükkânı aç",func(): buy_shop(7500),cash<7500)
+	else:
+		label(content,"Mağaza seviye %d   /   %d/%d raf dolu" % [shop_level,shop_stock.size(),shop_level*6],23)
+		for i in range(shop_stock.size()):
+			var idx = i
+			var item = shop_stock[i]
+			var row = HBoxContainer.new()
+			content.add_child(row)
+			label(row,item.name+"  •  "+cash_text(item.get("ask",sale_value(item))),17)
+			button(row,"Geri al",func(): unstock(idx))
+		if shop_level<3:
+			var cost = shop_level*6500
+			button(content,"Mağazayı genişlet  •  "+cash_text(cost),func(): buy_shop(cost),cash<cost)
+		button(content,"Envanterden raflara ekle",show_inventory)
+	button(content,"Sahaya dön",close_panel)
+
+func buy_shop(cost):
+	if cash<cost or shop_level>=3:
+		return
+	cash -= cost
+	expenses += cost
+	shop_level += 1
+	save_game()
+	show_shop()
+	toast("Mağaza yatırımı tamamlandı.")
+
+func stock_item(idx):
+	if shop_level==0 or shop_stock.size()>=shop_level*6 or idx>=inventory.size():
+		return
+	var item = inventory[idx].duplicate(true)
+	item.ask = int(sale_value(item)*1.23)
+	shop_stock.append(item)
+	inventory.remove_at(idx)
+	save_game()
+	refresh_shop()
+	show_inventory()
+	toast("Eşya rafa yerleştirildi.")
+
+func unstock(idx):
+	if idx>=shop_stock.size():
+		return
+	inventory.append(shop_stock[idx])
+	shop_stock.remove_at(idx)
+	save_game()
+	refresh_shop()
+	show_shop()
+
+func refresh_shop():
+	for n in shop_visuals:
+		if is_instance_valid(n):
+			n.queue_free()
+	shop_visuals.clear()
+	for i in range(shop_stock.size()):
+		var item = shop_stock[i]
+		var n = Node3D.new()
+		world.add_child(n)
+		n.position = Vector3(31.0+(i%3)*3.5+float((i/9)%2)*0.72,0.2+float((i/3)%3)*0.7,-19)
+		var alias = prop_alias.get(str(item.get("type","crate")),"crate")
+		if not imported(n,alias,Vector3.ZERO,0.53):
+			if not imported(n,"cardboard_box_01",Vector3.ZERO,0.45):
+				box(n,Vector3(0,0.18,0),Vector3(0.45,0.36,0.42),materials.box,false)
+		shop_visuals.append(n)
+
+func settle_shop_day():
+	var kept = []
+	var earned = 0
+	for item in shop_stock:
+		var chance = clamp(0.38*float(demand.get(category(item),1.0))+shop_level*0.08,0.1,0.85)
+		if rng.randf()<chance:
+			var amount = int(item.get("ask",sale_value(item)))
+			cash += amount
+			revenue += amount
+			earned += amount
+			sold += 1
+			reputation += 1
+		else:
+			kept.append(item)
+	shop_stock = kept
+	refresh_shop()
+	if earned>0:
+		toast("Mağaza satışları: "+cash_text(earned))
+
+class DistrictMap extends Control:
+	var game
+	func point(x,z):
+		return Vector2(36+(float(x)+54)/108.0*(size.x-72),30+(float(z)+45)/90.0*(size.y-60))
+	func area(x,z,w,d,col):
+		var p = point(x-w/2,z-d/2)
+		var q = point(x+w/2,z+d/2)
+		draw_rect(Rect2(p,q-p),col)
+		draw_rect(Rect2(p,q-p),Color(0.67,0.70,0.64,0.45),false,1.0)
+	func mark(x,z,t,col):
+		var p = point(x,z)
+		draw_circle(p,5,col)
+		draw_string(ThemeDB.fallback_font,p+Vector2(9,-8),t,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color(0.94,0.92,0.84))
+	func _draw():
+		draw_rect(Rect2(Vector2.ZERO,size),Color(0.065,0.09,0.10))
+		area(0,0,108,90,Color(0.16,0.20,0.19))
+		area(0,10,90,8,Color(0.25,0.29,0.30))
+		area(0,25,92,23,Color(0.25,0.29,0.30))
+		for n in range(6):
+			var status = game.lots[n].status
+			var col = Color(0.25,0.54,0.38) if status=="open" else Color(0.24,0.46,0.70) if status=="owned" else Color(0.35,0.38,0.39)
+			area(game.unit_x(n),-6,7.7,10,col)
+			var p = point(game.unit_x(n),-6)
+			draw_string(ThemeDB.fallback_font,p-Vector2(8,-5),str(n+1),HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
+		area(-37,6,11,9,Color(0.41,0.32,0.22))
+		area(34,-3,6,6,Color(0.41,0.32,0.22))
+		area(35,-17,12,9,Color(0.41,0.32,0.22))
+		area(37,20,13,10,Color(0.41,0.32,0.22))
+		area(-19,22,8,7,Color(0.40,0.46,0.62))
+		mark(-37,6,"ATÖLYE",Color.WHEAT)
+		mark(34,-3,"PAZAR",Color.WHEAT)
+		mark(35,-17,"MAĞAZA",Color.WHEAT)
+		mark(37,20,"OFİS",Color.WHEAT)
+		mark(-19,22,"NAKLİYE",Color.WHEAT)
+		var p = point(game.player.position.x,game.player.position.z)
+		draw_circle(p,10,Color(0.96,0.74,0.33,0.22))
+		draw_circle(p,5,Color(1,0.83,0.40))
+		draw_arc(p,10,0,TAU,24,Color.WHITE,1.0)
+		draw_string(ThemeDB.fallback_font,Vector2(size.x-42,22),"N",HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color.WHEAT)
